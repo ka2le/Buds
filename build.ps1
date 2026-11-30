@@ -9,11 +9,11 @@ try {
         & "$env:JAVA_HOME/bin/keytool.exe" -genkeypair -keystore .signing/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Podcasts Development,O=Kalle,C=HU'
         if ($LASTEXITCODE -ne 0) { throw 'Could not create development signing key.' }
     }
-    [string[]]$tasks = if ($SkipTests) { @('assembleDebug') } else { @('testDebugUnitTest', 'assembleDebug') }
+    [string[]]$tasks = if ($SkipTests) { @('assembleDebug', 'assembleRelease') } else { @('testDebugUnitTest', 'assembleDebug', 'assembleRelease') }
     & ./gradlew.bat --no-daemon --max-workers=2 '-Djava.net.preferIPv4Stack=true' @tasks --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Android build failed.' }
     New-Item -ItemType Directory -Force dist | Out-Null
-    Copy-Item app/build/outputs/apk/debug/app-debug.apk dist/Podcasts.apk -Force
+    Copy-Item app/build/outputs/apk/release/app-release.apk dist/Podcasts.apk -Force
     Write-Host "APK: $PSScriptRoot/dist/Podcasts.apk"
 } finally { Pop-Location }
 

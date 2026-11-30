@@ -13,7 +13,7 @@ On this computer:
 ./install.ps1 -DeviceId emulator-5554
 ```
 
-`build.ps1` runs the JVM contract tests and creates `dist/Podcasts.apk`. Device selection is required by the install script; it never picks a connected phone implicitly. The wrapper uses Gradle 8.13, AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.00 and Media3 1.8.1. Existing JDK/SDK/Gradle cache are reused by path; generated caches and another app's signing material are not copied.
+`build.ps1` runs the JVM contract tests and builds both variants. `dist/Podcasts.apk` is the optimized, directly installable release APK, signed with this project's persistent development key so it can update existing installs. Android Studio Run uses the normal debug variant. Device selection is required by the install script; it never picks a connected phone implicitly. The wrapper uses Gradle 8.13, AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.00 and Media3 1.8.1. Existing JDK/SDK/Gradle cache are reused by path; generated caches and another app's signing material are not copied.
 
 ## Use
 
@@ -43,4 +43,4 @@ $env:GRADLE_USER_HOME = 'E:/Codex/BedtimePlayer/.tools/gradle-home'
 ./gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-The parent task owns rendered emulator evidence and the independent UI cleanup. Its fixture tools and final results are under `verification/`. For localhost feeds, use `adb -s emulator-5554 reverse tcp:8765 tcp:8765` and enter `http://127.0.0.1:8765/feed/field.xml`. No physical phone installation or live-provider compatibility claim is implied by a successful JVM build.
+The [validation record](verification/VALIDATION.md) covers the independent UI cleanup, emulator workflows, offline playback/art, completion/deletion policy, scheduled refresh/downloads and a live HTTPS RSS subscription. Screenshots and development-only fixture tools are under `verification/`. To run fixtures, start `python verification/tools/fixture_server.py`, use `adb -s emulator-5554 reverse tcp:8765 tcp:8765`, and enter `http://127.0.0.1:8765/feed/field.xml`. Physical-phone listening and long-term vendor scheduling remain unverified.

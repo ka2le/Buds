@@ -9,6 +9,14 @@ android {
     defaultConfig { applicationId = "dev.kalle.podcasts"; minSdk = 28; targetSdk = 36; versionCode = 1; versionName = "1.0" }
     buildFeatures { compose = true }
     signingConfigs.getByName("debug") { storeFile = rootProject.file(".signing/debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
