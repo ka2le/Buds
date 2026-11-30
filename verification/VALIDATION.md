@@ -6,9 +6,9 @@
 
 - Ten meaningful JVM tests passed with zero failures: namespaced RSS/Atom, relative media/art URLs, dates/durations, non-feed/DOCTYPE rejection, refresh merging that preserves progress and downloads, independent setting inheritance, custom-order clearing, played filtering and finished-download policy.
 - Independent cleanup build and tests passed. Later presentation/inset/accessibility assembly also passed. See cleanup/validation.md and its build logs/XML.
-- Final packaging uses resource/code shrinking for the installable release; normal Android Studio Run remains debug. Both use this project's own persistent signing identity. assembleRelease and release lint passed in 1m55s. The APK is 3,976,328 bytes (about 4 MB), down from the 66,467,301-byte debug artifact.
-- The exact optimized delivery APK installed over the existing emulator app and retained data. A new RSS subscription parsed, artwork rendered, audio downloaded, playback continued in the background (MediaSession PLAYING), Pause worked, and the expanded player sought forward 30 seconds. Settled screenshots: final/release-home.png and final/release-player.png.
-- Delivery SHA-256: BD537CBA9E738586EE39492AC9B87DD46A3BCD73282B62A55E366D3F1432D336. Build log: final/release-build.txt.
+- Final packaging uses resource/code shrinking for the installable release; normal Android Studio Run remains debug. Both use this project's own persistent signing identity. The second UI pass's debug/release builds, release lint and all 10 tests passed in 2m55s. The current APK is 3,992,712 bytes (about 4 MB), versus roughly 66 MB for debug.
+- The initial optimized APK installed over the existing emulator app and retained data. A new RSS subscription parsed, artwork rendered, audio downloaded, playback continued in the background (MediaSession PLAYING), Pause worked, and the expanded player sought forward 30 seconds. Initial screenshots: final/release-home.png and final/release-player.png. The current APK received the focused checks recorded in second-pass/REVIEW.md, with current captures in second-pass/.
+- Current delivery SHA-256: B584DA85B2C8ADC57477B2C415FDA5B5CB71FB9589EE10F3779AA2C3CA4CE37F. Build log: second-pass/final-build.txt.
 
 ## Rendered workflow
 
@@ -29,6 +29,8 @@ Emulator-5554, Android 17, 1080x2400 at density 420. Compact check temporarily u
 ## Evidence and limits
 
 cleanup/home.png, feed.png, full-player.png and keyboard-final.png are settled captures. Compact/larger-text and offline restart captures are in the same folder. final/unsubscribe-confirmation.png records the destructive decision. parent-first-check.md preserves the initial findings and recovered defects.
+
+The requested [second UI pass](second-pass/REVIEW.md) tightened episode actions and metadata, moved expanded descriptions to usable width, exposed saved progress, reduced mini-player height, clarified slider hierarchy, added local speed reset, adapted cover size for larger text, and repaired idle paused seeking. Its exact release APK passed native touch/keyboard/playback checks at ordinary and compact/larger-text sizes.
 
 Long-term battery/vendor scheduling and locked physical-phone listening remain unverified. Android may defer scheduled refresh. No continuous autoplay is implemented: completion stops cleanly. This is an installable personal development build, not a store publication.
 
