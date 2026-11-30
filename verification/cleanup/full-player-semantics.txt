@@ -1,0 +1,15 @@
+{"text": "", "content-desc": "Collapse player", "bounds": "[32,95][95,158]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "A path through the pines", "content-desc": "", "bounds": "[63,951][1017,1028]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "Field Notes", "content-desc": "", "bounds": "[63,1044][1017,1107]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "", "content-desc": "Episode position", "bounds": "[37,1154][1043,1270]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "1:41", "content-desc": "", "bounds": "[63,1275][150,1338]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "4:00", "content-desc": "", "bounds": "[930,1275][1017,1338]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "", "content-desc": "Back 15 seconds", "bounds": "[212,1423][275,1486]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "−15 s", "content-desc": "", "bounds": "[202,1528][285,1591]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "", "content-desc": "Play", "bounds": "[441,1386][641,1586]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "", "content-desc": "Forward 30 seconds", "bounds": "[805,1423][868,1486]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "+30 s", "content-desc": "", "bounds": "[795,1528][878,1591]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "−60 s", "content-desc": "", "bounds": "[310,1670][401,1723]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "+60 s", "content-desc": "", "bounds": "[679,1670][770,1723]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "1.5×", "content-desc": "", "bounds": "[63,1791][189,1854]", "clickable": "false", "checked": "false", "enabled": "true"}
+{"text": "", "content-desc": "Playback speed", "bounds": "[195,1764][1043,1880]", "clickable": "false", "checked": "false", "enabled": "true"}
