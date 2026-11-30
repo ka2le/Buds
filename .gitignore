@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+**/build/
+.idea/
+local.properties
+.signing/
+dist/
+*.iml
+
+__pycache__/
+build-log.txt

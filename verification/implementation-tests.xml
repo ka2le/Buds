@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.kalle.podcasts.PodcastContractsTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-11-30T13:00:29.687Z" hostname="KALLEK2" time="0.114">
+  <properties/>
+  <testcase name="mergePreservesListeningAndOfflineStateAcrossRollingFeed" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.048"/>
+  <testcase name="sortUpdateOnlyClearsSortOverride" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.001"/>
+  <testcase name="atomDefaultNamespaceAndId" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.038"/>
+  <testcase name="rssNamespacesRelativeUrlsAndHtml" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.009"/>
+  <testcase name="independentOverridesContinueToInherit" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.0"/>
+  <testcase name="finishedDeletionPolicyRequiresPlayedDownloadedAndEnabled" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.002"/>
+  <testcase name="playedFilterKeepsDownloadedAndSortsUsingEffectiveOrder" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.004"/>
+  <testcase name="rejectsHtmlAndExternalEntities" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.004"/>
+  <testcase name="stableAudioFallbackAndSkipNonAudio" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.004"/>
+  <testcase name="durationAndDateAreNotInvented" classname="dev.kalle.podcasts.PodcastContractsTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
