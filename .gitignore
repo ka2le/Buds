@@ -9,3 +9,11 @@ dist/
 
 __pycache__/
 build-log.txt
+
+# Local research, downloaded media/models and informal reference images.
+verification/ad-detection/
+Claude outputs/
+*.keystore
+*.jks
+*.apk
+*.aab

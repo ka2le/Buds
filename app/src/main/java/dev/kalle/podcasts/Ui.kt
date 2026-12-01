@@ -1,12 +1,14 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package dev.kalle.podcasts
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,48 +16,56 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
@@ -68,75 +78,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-import kotlin.math.roundToLong
+import kotlin.math.roundToInt
 
-private val Background = Color(0xFF191B1E)
-private val Chrome = Color(0xFF101113)
-private val Ink = Color(0xFFF1F1F2)
-private val Muted = Color(0xFFADB0B6)
-private val TimeBlue = Color(0xFFB4D7F2)
-private val Orange = Color(0xFFF0A15A)
-@Composable fun PodcastTheme(content: @Composable () -> Unit) { MaterialTheme(colorScheme = darkColorScheme(primary = Orange, secondary = TimeBlue, background = Background, surface = Background, surfaceContainer = Chrome, onSurface = Ink, onBackground = Ink, onPrimary = Chrome), content = content) }
+// ---- Artwork -------------------------------------------------------------------------------------
 
-@Composable private fun Action(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink, onClick: () -> Unit) {
-    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
-        IconButton(onClick, modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Icon(icon, label, tint = tint) }
+/** Feed or episode art. Without art the title fills the tile, so a cover never shows as a blank. */
+@Composable fun Artwork(url: String?, title: String, modifier: Modifier = Modifier, shape: Shape = PodMedium) {
+    val cache = LocalContext.current.repository.artworkCache
+    // Start from memory synchronously, including when a lazy row is remounted after navigation.
+    var bitmap by remember(cache, url) { mutableStateOf(cache.peek(url)) }
+    LaunchedEffect(cache, url) {
+        if (!url.isNullOrBlank() && bitmap == null) bitmap = cache.load(url)
     }
-}
-
-@Composable fun Artwork(url: String?, title: String, modifier: Modifier = Modifier) {
-    val directory = java.io.File(LocalContext.current.filesDir, "artwork")
-    val bitmap by produceState<android.graphics.Bitmap?>(null, url) {
-        value = null
-        if (!url.isNullOrBlank()) value = withContext(Dispatchers.IO) { ArtworkCache.load(url, directory) }
-    }
-    Box(modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF30343A)), contentAlignment = Alignment.Center) {
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Text(title.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase(), color = TimeBlue, fontSize = 26.sp, fontWeight = FontWeight.Medium)
-    }
-}
-private object ArtworkCache {
-    private val cache = object : android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) { override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount }
-    @Synchronized fun load(url: String, directory: java.io.File): android.graphics.Bitmap? {
-        cache.get(url)?.let { return it }
-        val file = java.io.File(directory, stableId(url))
-        if (file.isFile) {
-            runCatching { decode(file.readBytes()) }.getOrNull()?.let { bitmap ->
-                file.setLastModified(System.currentTimeMillis())
-                cache.put(url, bitmap)
-                return bitmap
-            }
-            file.delete()
+    BoxWithConstraints(modifier.clip(shape).background(Raised), contentAlignment = Alignment.Center) {
+        val art = bitmap
+        when {
+            art != null -> Image(art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            maxWidth >= 72.dp -> Text(title, Modifier.padding(10.dp), color = Ink, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            else -> Text(title.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase(), color = TimeBlue, fontSize = (maxWidth.value * .34f).sp, fontWeight = FontWeight.SemiBold)
         }
-        return runCatching {
-            val connection = FeedNetwork.connection(url)
-            try {
-                require(connection.responseCode in 200..299)
-                val bytes = connection.inputStream.use { input -> val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); while (true) { val count = input.read(buf); if (count < 0) break; require(out.size() + count <= 5 * 1024 * 1024); out.write(buf, 0, count) }; out.toByteArray() }
-                decode(bytes)?.also { bitmap ->
-                    cache.put(url, bitmap)
-                    // Cache only decodable covers; atomic replacement keeps offline reads usable.
-                    runCatching {
-                        directory.mkdirs()
-                        val partial = java.io.File(directory, "${file.name}.part")
-                        partial.writeBytes(bytes)
-                        if (!partial.renameTo(file)) partial.delete()
-                        var size = directory.listFiles()?.sumOf { it.length() } ?: 0L
-                        directory.listFiles()?.sortedBy { it.lastModified() }?.forEach { old ->
-                            if (size > 32 * 1024 * 1024 && old != file) { val length = old.length(); if (old.delete()) size -= length }
-                        }
-                    }
-                }
-            } finally { connection.disconnect() }
-        }.getOrNull()
-    }
-    private fun decode(bytes: ByteArray): android.graphics.Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply { inSampleSize = (maxOf(bounds.outWidth, bounds.outHeight) / 600).coerceAtLeast(1) }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 }
+// ---- Player state --------------------------------------------------------------------------------
 
 data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, val position: Long = 0, val duration: Long? = null, val error: String? = null, val buffering: Boolean = false)
 @Composable private fun observePlayer(controller: MediaController?): PlayerSnapshot {
@@ -151,6 +114,18 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
     return state
 }
 
+/** Everything an episode row or the player can do to an episode. */
+class EpisodeActions(
+    val toggle: (Episode) -> Unit,
+    val download: (Episode) -> Unit,
+    val cancelDownload: (Episode) -> Unit,
+    val deleteDownload: (Episode) -> Unit,
+    val setPlayed: (Episode, Boolean) -> Unit,
+    val openPodcast: (podcastId: String, episodeId: String?) -> Unit,
+)
+
+// ---- App -----------------------------------------------------------------------------------------
+
 @Composable fun PodcastsApp(repo: PodcastRepository, controller: MediaController?, connectionError: String? = null, reconnect: () -> Unit = {}) {
     val library by repo.library.collectAsState()
     val downloads by repo.downloads.collectAsState()
@@ -159,23 +134,38 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
     val scope = rememberCoroutineScope()
     var route by rememberSaveable { mutableStateOf("home") }
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf<String?>(null) }
+    var playbackGroups by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(settings) {
+        if (settings != null) { focus.clearFocus(); keyboard?.hide() }
+    }
+    // An episode the feed should bring into view once (from the player's Go to podcast).
+    var focusEpisode by rememberSaveable { mutableStateOf<String?>(null) }
     val holder = rememberSaveableStateHolder()
     val player = observePlayer(controller)
     var pendingPlay by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    // The newest played/unplayed action per episode owns its Undo; older snackbars resolve to nothing.
+    val generations = remember { mutableMapOf<String, Int>() }
     val lifecycle = LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) { lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { repo.scope.launch { repo.refreshAll(true) }; while (isActive) { delay(5 * 60 * 1000); repo.refreshAll(true) } } }
     fun play(episode: Episode) {
         if (controller == null) {
             pendingPlay = episode.id
-            scope.launch(Dispatchers.IO) { repo.select(episode.id) }
+            scope.launch(Dispatchers.IO) { repo.prepareToListen(episode.id); repo.select(episode.id) }
             return
         }
         scope.launch {
-            withContext(Dispatchers.IO) { repo.select(episode.id) }
-            if (controller.currentMediaItem?.mediaId != episode.id || controller.mediaItemCount == 0) controller.setMediaItem(repo.mediaItem(repo.library.value.episode(episode.id) ?: episode), if (episode.duration != null && episode.position >= episode.duration) 0 else episode.position)
+            // Playing a played episode means listening again: unplayed, from the start.
+            val again = repo.library.value.episode(episode.id)?.played == true
+            withContext(Dispatchers.IO) { repo.prepareToListen(episode.id); repo.select(episode.id) }
+            val fresh = repo.library.value.episode(episode.id) ?: episode
+            if (controller.currentMediaItem?.mediaId != fresh.id || controller.mediaItemCount == 0) controller.setMediaItem(repo.mediaItem(fresh), if (fresh.duration != null && fresh.position >= fresh.duration) 0 else fresh.position)
+            else if (again) controller.seekTo(0)
             if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0)
-            controller.setPlaybackSpeed(repo.library.value.effective(episode.podcastId).speed)
+            controller.setPlaybackSpeed(repo.library.value.effective(fresh.podcastId).speed)
             controller.prepare(); controller.play()
         }
     }
@@ -185,38 +175,64 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
             repo.library.value.episode(id)?.let { play(it) }
         }
     }
-    fun toggle(episode: Episode) { if (player.id == episode.id && player.playing) controller?.pause() else play(episode) }
-    BackHandler(fullPlayer || route != "home") { if (fullPlayer) fullPlayer = false else route = if (route.startsWith("settings:")) "feed:${route.substringAfter(':')}" else "home" }
-    Scaffold(modifier = Modifier.imePadding(), containerColor = Background, snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
-        if (!fullPlayer) library.episode(library.selectedEpisode)?.let { episode -> MiniPlayer(episode, library.podcast(episode.podcastId), player, { fullPlayer = true }, { toggle(episode) }) }
-    }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            if (connectionError != null) Row(Modifier.align(Alignment.BottomCenter).zIndex(10f).fillMaxWidth().background(Chrome).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(connectionError, Modifier.weight(1f), color = MaterialTheme.colorScheme.error); TextButton(reconnect) { Text("Retry player") } }
+    val actions = remember(controller, player.id, player.playing) {
+        EpisodeActions(
+            toggle = { episode -> if (player.id == episode.id && player.playing) controller?.pause() else play(episode) },
+            download = { episode -> repo.scope.launch { repo.downloadToListen(episode.id) } },
+            cancelDownload = { episode -> repo.cancelDownload(episode.id) },
+            deleteDownload = { episode -> repo.scope.launch { repo.deleteDownload(episode.id) } },
+            setPlayed = { episode, played ->
+                val generation = (generations[episode.id] ?: 0) + 1
+                generations[episode.id] = generation
+                scope.launch {
+                    if (!played) { withContext(Dispatchers.IO) { repo.setPlayed(episode.id, false) }; return@launch }
+                    // Delete-finished waits for the Undo window, so a stray swipe never costs a download.
+                    val removes = episode.localFile != null && repo.library.value.effective(episode.podcastId).deleteFinished
+                    withContext(Dispatchers.IO) { repo.markPlayedLater(episode.id) }
+                    snackbar.currentSnackbarData?.dismiss()
+                    var undone = false
+                    try { undone = snackbar.showSnackbar(if (removes) "Marked played · download removed" else "Marked played", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed }
+                    finally { if (generations[episode.id] == generation) repo.scope.launch { repo.settlePlayed(episode.id, undone, episode.position) } }
+                }
+            },
+            openPodcast = { podcastId, episodeId -> focusEpisode = episodeId; fullPlayer = false; route = "feed:$podcastId" },
+        )
+    }
+    BackHandler(route != "home") { route = "home" }
+    val selected = library.episode(library.selectedEpisode)
+    Scaffold(modifier = Modifier.imePadding(), containerColor = Background, contentWindowInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
+        snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, shape = PodMedium, containerColor = Raised, contentColor = Ink, actionColor = Orange) } },
+        bottomBar = { Box(Modifier.then(if (settings != null) Modifier.clearAndSetSemantics {} else Modifier)) { if (!fullPlayer) selected?.let { episode -> MiniPlayer(episode, library.podcast(episode.podcastId), player, { fullPlayer = true }, { actions.toggle(episode) }) } } }
+    ) { padding ->
+      Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             storageError?.let { error -> AlertDialog(onDismissRequest = { repo.storageError.value = null }, title = { Text("Saved library needs attention") }, text = { Text(error) }, confirmButton = { TextButton({ repo.scope.launch { repo.retryStorageRead() } }) { Text("Retry") } }, dismissButton = { TextButton({ repo.storageError.value = null }) { Text("Continue") } }) }
-            Box(Modifier.fillMaxSize().then(if (fullPlayer) Modifier.clearAndSetSemantics {} else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if (fullPlayer || settings != null) Modifier.clearAndSetSemantics {} else Modifier)) {
               holder.SaveableStateProvider(route) {
                 when {
-                    route == "home" -> HomeScreen(library, downloads, refreshing, player, repo, { route = "feed:$it" }, { route = "general" }, ::toggle, { message -> scope.launch { snackbar.showSnackbar(message) } })
-                    route.startsWith("feed:") -> library.podcast(route.substringAfter(':'))?.let { podcast -> FeedScreen(library, podcast, downloads, refreshing, player, repo, { route = "home" }, { route = "settings:${podcast.id}" }, ::toggle) } ?: LaunchedEffect(Unit) { route = "home" }
-                    else -> SettingsScreen(library, if (route == "general") null else route.substringAfter(':'), repo, { route = if (route == "general") "home" else "feed:${route.substringAfter(':')}" }, { podcast ->
-                        val index = library.podcasts.indexOf(podcast); val episodes = library.episodes.filter { it.podcastId == podcast.id }; route = "home"
-                        scope.launch { withContext(Dispatchers.IO) { repo.unsubscribe(podcast.id) }; if (episodes.none { it.localFile != null }) { if (snackbar.showSnackbar("Unsubscribed from ${podcast.title}", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) withContext(Dispatchers.IO) { repo.restoreSubscription(podcast, episodes, index) } } }
-                    })
+                    route == "home" -> HomeScreen(library, downloads, refreshing, player, repo, actions, { route = "feed:$it" }, { settings = "general" }, { message -> scope.launch { snackbar.showSnackbar(message) } }, active = settings == null && !fullPlayer)
+                    else -> library.podcast(route.substringAfter(':'))?.let { podcast -> FeedScreen(library, podcast, downloads, refreshing, player, repo, actions, { route = "home" }, { settings = podcast.id }, focusEpisode, active = settings == null && !fullPlayer) { focusEpisode = null } } ?: LaunchedEffect(Unit) { route = "home" }
                 }
               }
             }
-            if (fullPlayer) library.episode(library.selectedEpisode)?.let { episode ->
+        }
+        // Full screen, over the bars' areas too: it handles the status and navigation bars itself.
+        Box(Modifier.fillMaxSize().then(if (settings != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+        if (fullPlayer) selected?.let { episode ->
                 FullPlayer(
                     episode = episode,
                     podcast = library.podcast(episode.podcastId),
                     speed = library.effective(episode.podcastId).speed,
-                    player = player,
-                    collapse = { fullPlayer = false },
-                    toggle = { toggle(episode) },
-                    changeSpeed = { speed -> scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = speed) } } },
-                    retry = { play(episode) },
+                    defaultSpeed = library.preferences.speed,
                     customSpeed = library.podcast(episode.podcastId)?.overrides?.speed != null,
+                    player = player,
+                    download = downloads[episode.id],
+                    actions = actions,
+                    collapse = { fullPlayer = false },
+                    changeSpeed = { speed -> scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = speed) } } },
                     resetSpeed = { scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = null) } } },
+                    openSettings = { settings = episode.podcastId },
+                    retry = { play(episode) },
                     seekTo = { position ->
                         controller?.let { active ->
                             // Idle restored media has no seekable timeline. Reposition it
@@ -229,10 +245,50 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
                 )
             }
         }
+        // After the mounted feed/home handlers, but before settings' own handlers: Back preserves
+        // feed selection/RSS drafts and can first cancel a group-transfer selection.
+        BackHandler(settings != null || fullPlayer) {
+            if (playbackGroups) playbackGroups = false
+            else if (settings != null) settings = null
+            else fullPlayer = false
+        }
+        settings?.let { target ->
+            val close = { settings = null; playbackGroups = false }
+            // Keep the browsing/player surface mounted and visible at the left. This layer consumes
+            // outside taps, so dismissing never also operates the underlying content.
+            Box(Modifier.fillMaxSize().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClickLabel = "Close settings", onClick = close))
+            Surface(Modifier.fillMaxSize().padding(start = 28.dp).navigationBarsPadding().shadow(16.dp), color = Background) {
+                if (playbackGroups) holder.SaveableStateProvider("playback-groups:$target") { PlaybackGroupsScreen(library, repo, { playbackGroups = false }, close) }
+                else holder.SaveableStateProvider("settings:$target") { SettingsScreen(library, target.takeUnless { it == "general" }, repo, close, { playbackGroups = true }, { podcast ->
+                    val index = library.podcasts.indexOf(podcast); val episodes = library.episodes.filter { it.podcastId == podcast.id }
+                    close(); fullPlayer = false; route = "home"
+                    scope.launch { withContext(Dispatchers.IO) { repo.unsubscribe(podcast.id) }; if (episodes.none { it.localFile != null }) { if (snackbar.showSnackbar("Unsubscribed from ${podcast.title}", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) withContext(Dispatchers.IO) { repo.restoreSubscription(podcast, episodes, index) } } }
+                }) }
+            }
+        }
+        // Above the full player too: without a connection its controls do nothing, so recovery must stay reachable.
+        if (connectionError != null) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding()).fillMaxWidth().background(Chrome).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(connectionError, Modifier.weight(1f), color = Danger); TextButton(reconnect) { Text("Retry player", color = Orange) }
+        }
+      }
     }
 }
 
-@Composable private fun HomeScreen(library: Library, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, openFeed: (String) -> Unit, openSettings: () -> Unit, play: (Episode) -> Unit, message: (String) -> Unit) {
+/** The near-black bar at the top of every screen, running up under the status bar. */
+@Composable fun TopBar(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Chrome).statusBarsPadding().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+@Composable private fun Refreshing(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier, state = state,
+        indicator = { PullToRefreshDefaults.Indicator(state = state, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter), containerColor = Raised, color = Orange) },
+        content = content)
+}
+
+// ---- Home ----------------------------------------------------------------------------------------
+
+@Composable private fun HomeScreen(library: Library, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, actions: EpisodeActions, openFeed: (String) -> Unit, openSettings: () -> Unit, message: (String) -> Unit, active: Boolean) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -247,6 +303,7 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
     var dragPosition by remember { mutableStateOf(Offset.Zero) }
     var target by remember { mutableIntStateOf(-1) }
     val haptic = LocalHapticFeedback.current
+    val playingPodcast = if (player.playing) library.episode(player.id)?.podcastId else null
     fun add() {
         if (busy) return
         busy = true; error = null
@@ -265,25 +322,30 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
             finally { busy = false }
         }
     }
-    BackHandler(adding) { adding = false; focus.clearFocus() }
+    BackHandler(adding && active) { adding = false; focus.clearFocus() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Chrome).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Action(Icons.Outlined.Add, "Add podcast") { adding = true }
-            Action(Icons.Outlined.Settings, "General settings", onClick = openSettings)
+        TopBar {
+            // While the field is open the + becomes its close: one control, never both.
+            if (adding) Tool(Mark.Close, "Close add podcast", glyph = 22.dp) { adding = false; url = ""; error = null; focus.clearFocus() }
+            else Tool(Mark.Add, "Add podcast", glyph = 30.dp) { adding = true }
             Spacer(Modifier.weight(1f))
-            if (adding) TextButton({ adding = false; focus.clearFocus() }) { Text("Done") }
+            Tool(Mark.Settings, "General settings", onClick = openSettings)
         }
         if (adding) {
             LaunchedEffect(Unit) { requester.requestFocus() }
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(url, { url = it; error = null }, label = { Text("RSS URL") }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(requester), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { add() }), isError = error != null, readOnly = busy)
-                TextButton({ add() }, enabled = !busy && url.isNotBlank()) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Add") }
+            Column(Modifier.fillMaxWidth().background(Chrome).padding(start = 14.dp, end = 6.dp, bottom = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(url, { url = it; error = null }, placeholder = { Text("RSS feed URL", color = Muted) }, singleLine = true, shape = PodMedium, modifier = Modifier.weight(1f).focusRequester(requester),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { add() }), isError = error != null, readOnly = busy,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Orange, unfocusedBorderColor = Hairline, cursorColor = Orange, focusedContainerColor = Background, unfocusedContainerColor = Background))
+                    TextButton({ add() }, enabled = !busy && url.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp), shape = PodSmall) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Orange, strokeWidth = 2.dp) else Text("Add", color = if (url.isNotBlank()) Orange else Muted, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                error?.let { Text(it, Modifier.padding(top = 6.dp, end = 8.dp), color = Danger, fontSize = 14.sp) }
             }
-            error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
-            PullToRefreshBox(isRefreshing = refreshing.isNotEmpty(), onRefresh = { if (dragging == null) repo.scope.launch { repo.refreshAll() } }, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(state = state, userScrollEnabled = dragging == null, contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp), modifier = Modifier.fillMaxSize().pointerInput(library.podcasts.map { it.id }) {
+            Refreshing(refreshing.isNotEmpty(), { if (dragging == null) repo.scope.launch { repo.refreshAll() } }, Modifier.fillMaxSize()) {
+                LazyColumn(state = state, userScrollEnabled = dragging == null, contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize().pointerInput(library.podcasts.map { it.id }) {
                     detectDragGesturesAfterLongPress(onDragStart = { local ->
                         val root = local + origin
                         dragging = bounds.entries.firstOrNull { it.value.contains(root) }?.key
@@ -298,250 +360,296 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
                         }
                     })
                 }) {
-                    if (library.podcasts.isEmpty()) item("empty") { Text("Add a podcast using its RSS URL.", Modifier.padding(horizontal = 20.dp, vertical = 32.dp), color = Muted) }
+                    if (library.podcasts.isEmpty() && !adding) item("empty") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            BeanMark(Modifier.size(132.dp))
+                            Text("Add a podcast by its RSS feed URL.", Modifier.padding(top = 20.dp), color = Muted, fontSize = 16.sp, textAlign = TextAlign.Center)
+                            TextButton({ adding = true }, Modifier.padding(top = 6.dp), shape = PodSmall) { Text("Add podcast", color = Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
                     items(library.podcasts.chunked(3), key = { row -> row.joinToString { it.id } }) { row ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { podcast ->
                                 val index = library.podcasts.indexOf(podcast)
+                                val unplayed = library.episodes.count { it.podcastId == podcast.id && !it.played }
                                 DisposableEffect(podcast.id) { onDispose { bounds.remove(podcast.id) } }
-                                Column(Modifier.weight(1f).padding(bottom = 16.dp).onGloballyPositioned { bounds[podcast.id] = it.boundsInRoot() }.alpha(if (dragging == podcast.id) .25f else 1f).semantics {
-                                    customActions = listOfNotNull(if (index > 0) CustomAccessibilityAction("Move ${podcast.title} earlier") { repo.scope.launch { repo.reorder(podcast.id, index - 1) }; true } else null, if (index < library.podcasts.lastIndex) CustomAccessibilityAction("Move ${podcast.title} later") { repo.scope.launch { repo.reorder(podcast.id, index + 1) }; true } else null)
-                                }.clickable { openFeed(podcast.id) }) {
-                                    CoverTile(podcast, library.episodes.count { it.podcastId == podcast.id && !it.played }, Modifier.fillMaxWidth().aspectRatio(1f).then(if (target == index && dragging != null) Modifier.border(2.dp, Orange, RoundedCornerShape(6.dp)) else Modifier))
-                                    Text(podcast.title, Modifier.padding(top = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 18.sp)
-                                    if (podcast.error != null) TextButton({ repo.scope.launch { repo.refresh(podcast.id) } }, contentPadding = PaddingValues(0.dp)) { Text("Refresh failed · Retry", color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                                }
+                                CoverTile(podcast, unplayed, playing = podcast.id == playingPodcast, retry = { repo.scope.launch { repo.refresh(podcast.id) } },
+                                    modifier = Modifier.weight(1f).padding(bottom = 10.dp).aspectRatio(1f).onGloballyPositioned { bounds[podcast.id] = it.boundsInRoot() }
+                                        .alpha(if (dragging == podcast.id) .25f else 1f)
+                                        .then(if (target == index && dragging != null) Modifier.border(2.dp, Orange, CoverShape) else Modifier)
+                                        .clip(CoverShape)
+                                        .semantics {
+                                            contentDescription = "${podcast.title}${if (unplayed > 0) ", $unplayed unplayed" else ""}${if (podcast.error != null) ", refresh failed" else ""}"
+                                            customActions = listOfNotNull(if (index > 0) CustomAccessibilityAction("Move earlier") { repo.scope.launch { repo.reorder(podcast.id, index - 1) }; true } else null, if (index < library.podcasts.lastIndex) CustomAccessibilityAction("Move later") { repo.scope.launch { repo.reorder(podcast.id, index + 1) }; true } else null)
+                                        }
+                                        .clickable(onClickLabel = "Open podcast") { openFeed(podcast.id) })
                             }
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                    val downloaded = library.episodes.filter { it.localFile != null }.sortedWith(compareBy<Episode> { it.published }.thenBy { it.id })
+                    val downloaded = library.downloaded()
                     if (downloaded.isNotEmpty()) {
-                        item("downloaded") { Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { Text("Downloaded", color = Muted, fontSize = 14.sp); HorizontalDivider(Modifier.padding(start = 12.dp).weight(1f), color = Color(0xFF383B40)) } }
-                        items(downloaded, key = { "download:${it.id}" }) { episode -> EpisodeRow(episode, library.podcast(episode.podcastId), true, downloads[episode.id], player, repo, play) }
+                        item("downloaded") {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .semantics { stateDescription = if (library.downloadsExpanded) "Expanded" else "Collapsed" }
+                                .clickable(role = Role.Button, onClickLabel = if (library.downloadsExpanded) "Hide downloaded episodes" else "Show downloaded episodes") {
+                                    repo.scope.launch { repo.toggleDownloads() }
+                                }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Downloaded", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                GroupRule(Modifier.padding(horizontal = 10.dp).weight(1f).height(8.dp))
+                                Glyph(Mark.Collapse, Muted, Modifier.rotate(if (library.downloadsExpanded) 0f else -90f))
+                            }
+                        }
+                        if (library.downloadsExpanded) items(downloaded, key = { "download:${it.id}" }) { episode -> SwipeRow(episode, actions) { EpisodeRow(episode, library.podcast(episode.podcastId), true, downloads[episode.id], player, actions) } }
                     }
                 }
             }
             val dragged = library.podcasts.find { it.id == dragging }
             if (dragged != null) {
                 val width = bounds[dragged.id]?.width ?: 100f
-                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((dragPosition.x - origin.x - width / 2).toInt(), (dragPosition.y - origin.y - width / 2).toInt()) }.width(with(androidx.compose.ui.platform.LocalDensity.current) { width.toDp() }).graphicsLayer { scaleX = 1.07f; scaleY = 1.07f; shadowElevation = 20f }.zIndex(4f)) { Artwork(dragged.artwork, dragged.title, Modifier.fillMaxWidth().aspectRatio(1f)) }
+                Box(Modifier.offset { IntOffset((dragPosition.x - origin.x - width / 2).toInt(), (dragPosition.y - origin.y - width / 2).toInt()) }.width(with(LocalDensity.current) { width.toDp() }).graphicsLayer { scaleX = 1.07f; scaleY = 1.07f; rotationZ = -2f }.shadow(20.dp, CoverShape).zIndex(4f)) { Artwork(dragged.artwork, dragged.title, Modifier.fillMaxWidth().aspectRatio(1f), CoverShape) }
             }
         }
     }
 }
-@Composable private fun CoverTile(podcast: Podcast, unplayed: Int, modifier: Modifier) {
+
+/**
+ * A podcast cover. The unplayed count sits in a notch cut from the cover's square top corner;
+ * while one of its episodes plays, the icon's sound waves sit in the opposite square corner.
+ */
+@Composable private fun CoverTile(podcast: Podcast, unplayed: Int, playing: Boolean, retry: () -> Unit, modifier: Modifier) {
     Box(modifier) {
-        Artwork(podcast.artwork, podcast.title, Modifier.fillMaxSize())
-        if (unplayed > 0) Box(Modifier.align(Alignment.TopEnd).background(Chrome, RoundedCornerShape(bottomStart = 7.dp)).padding(horizontal = 6.dp, vertical = 3.dp).semantics { contentDescription = "$unplayed unplayed episodes" }) { Text(if (unplayed > 99) "99+" else "$unplayed", color = TimeBlue, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+        Artwork(podcast.artwork, podcast.title, Modifier.fillMaxSize(), CoverShape)
+        if (unplayed > 0) Box(Modifier.align(Alignment.TopEnd).background(Background, tabShape(10.dp, topEnd = true)).padding(start = 7.dp, end = 3.dp, top = 1.dp, bottom = 4.dp)) {
+            Text(if (unplayed > 99) "99+" else "$unplayed", color = TimeBlue, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, style = Figures)
+        }
+        if (playing || podcast.error != null) Row(Modifier.align(Alignment.BottomStart).background(Background, tabShape(10.dp, topEnd = false)).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (playing) SoundWaves(true, Modifier.padding(start = 3.dp, end = 4.dp).size(15.dp))
+            // The failure notch is its own Retry; the cover itself still opens the feed with the full error.
+            if (podcast.error != null) Box(Modifier.size(32.dp).clip(PodSmall).clickable(onClickLabel = "Retry refresh", role = androidx.compose.ui.semantics.Role.Button, onClick = retry), contentAlignment = Alignment.Center) { Glyph(Mark.Warning, Danger, Modifier.size(16.dp)) }
+        }
     }
 }
 
-@Composable private fun FeedScreen(library: Library, podcast: Podcast, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, back: () -> Unit, settings: () -> Unit, play: (Episode) -> Unit) {
+// ---- Feed ----------------------------------------------------------------------------------------
+
+@Composable private fun FeedScreen(library: Library, podcast: Podcast, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, actions: EpisodeActions, back: () -> Unit, settings: () -> Unit, focus: String?, active: Boolean, focused: () -> Unit) {
     val listState = rememberLazyListState()
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Chrome).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Action(Icons.Outlined.ArrowBack, "Back", onClick = back)
-            Text(podcast.title, Modifier.weight(1f).clickable(onClickLabel = "Expand podcast details") { expanded = !expanded }, maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-            Action(if (podcast.hidePlayed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (podcast.hidePlayed) "Show played episodes" else "Hide played episodes") { repo.scope.launch { repo.toggleFilter(podcast.id) } }
-            Action(Icons.Outlined.Settings, "Podcast settings", onClick = settings)
-        }
-        PullToRefreshBox(isRefreshing = podcast.id in refreshing, onRefresh = { repo.scope.launch { repo.refresh(podcast.id) } }, modifier = Modifier.weight(1f)) {
-            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 20.dp), modifier = Modifier.fillMaxSize()) {
-                if (podcast.description.isNotBlank()) item("intro") {
-                    Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                        Text(podcast.description, color = Muted, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 20.sp)
-                    }
+    val episodes = library.visibleEpisodes(podcast)
+    var selection by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Keep selection through settings, reordering and refresh; IDs are always scoped to this podcast.
+    val selectionSet = selection.toSet()
+    val selected = library.episodes.filter { it.podcastId == podcast.id && it.id in selectionSet }
+    val selectedIds = selected.map { it.id }.toSet()
+    val selecting = selected.isNotEmpty()
+    var selectionMenu by remember { mutableStateOf(false) }
+    var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    fun toggleSelection(id: String) { selection = if (id in selectedIds) selection - id else selection + id }
+    fun execute(action: String, ids: Set<String>) {
+        repo.scope.launch {
+            when (action) {
+                "delete" -> repo.deleteSelectedDownloads(ids)
+                "played" -> repo.markSelected(ids, true)
+                "unplayed" -> repo.markSelected(ids, false)
+                "download" -> ids.forEach { id ->
+                    if (repo.library.value.episode(id)?.localFile == null && id !in repo.downloads.value) repo.downloadToListen(id)
                 }
-                podcast.error?.let { error -> item("error") { Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, fontSize = 14.sp); TextButton({ repo.scope.launch { repo.refresh(podcast.id) } }) { Text("Retry") } } } }
-                val episodes = library.visibleEpisodes(podcast)
-                if (episodes.isEmpty()) item("empty") { Text(if (podcast.hidePlayed && library.episodes.any { it.podcastId == podcast.id }) "No unplayed episodes. Use the eye to show played episodes." else "No audio episodes in this feed yet.", Modifier.padding(20.dp), color = Muted) }
-                items(episodes, key = { it.id }) { episode -> EpisodeRow(episode, podcast, false, downloads[episode.id], player, repo, play) }
             }
         }
+        selection = selection.filterNot { it in ids }
+        pendingAction = null
+    }
+    fun bulk(action: String) {
+        selectionMenu = false
+        val removesFiles = selected.any { it.localFile != null && (action == "delete" || action == "played" && library.effective(it.podcastId).deleteFinished) }
+        if (removesFiles) { pendingIds = selectedIds.toList(); pendingAction = action }
+        else execute(action, selectedIds)
+    }
+    BackHandler(selecting && active) { selection = emptyList(); selectionMenu = false }
+    val density = LocalDensity.current
+    val heroGone by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 96.dp.toPx() } } }
+    val titleAlpha by animateFloatAsState(if (heroGone) 1f else 0f, label = "title")
+    val allSelected = episodes.isNotEmpty() && episodes.all { it.id in selectedIds }
+    LaunchedEffect(focus) {
+        val index = episodes.indexOfFirst { it.id == focus }
+        val header = 1 + (if (podcast.error != null) 1 else 0)
+        if (focus != null) { if (index >= 0) listState.scrollToItem(index + header); focused() }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TopBar {
+            Tool(if (selecting) Mark.Close else Mark.Back, if (selecting) "Clear selection" else "Back") { if (selecting) selection = emptyList() else back() }
+            // The title joins the bar once the cover has scrolled away.
+            Text(if (selecting) "${selected.size} selected" else podcast.title, Modifier.weight(1f).padding(horizontal = 4.dp).graphicsLayer { alpha = if (selecting) 1f else titleAlpha }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            if (episodes.isNotEmpty()) {
+                val label = if (allSelected) "Deselect all episodes" else "Select all episodes"
+                @Suppress("DEPRECATION")
+                TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text(label) } }, state = rememberTooltipState()) {
+                    TriStateCheckbox(state = if (allSelected) ToggleableState.On else if (selecting) ToggleableState.Indeterminate else ToggleableState.Off,
+                        onClick = { selection = if (allSelected) emptyList() else (selectedIds + episodes.map { it.id }).toList() },
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = label },
+                        colors = CheckboxDefaults.colors(checkedColor = Orange, checkmarkColor = Chrome, uncheckedColor = Muted))
+                }
+            }
+            if (selecting) Box {
+                Tool(Mark.More, "Selected episode actions") { selectionMenu = true }
+                DropdownMenu(selectionMenu, { selectionMenu = false }) {
+                    if (selected.any { it.localFile != null || it.id in downloads }) MenuItem("Delete all selected", danger = true) { bulk("delete") }
+                    MenuItem("Mark as played") { bulk("played") }
+                    MenuItem("Mark as unplayed") { bulk("unplayed") }
+                    if (selected.any { it.localFile == null && it.id !in downloads }) MenuItem("Download") { bulk("download") }
+                }
+            } else Tool(if (podcast.hidePlayed) Mark.EyeOff else Mark.Eye, if (podcast.hidePlayed) "Show played episodes" else "Hide played episodes") { repo.scope.launch { repo.toggleFilter(podcast.id) } }
+            Tool(Mark.Settings, "Podcast settings", onClick = settings)
+        }
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+          Refreshing(podcast.id in refreshing, { repo.scope.launch { repo.refresh(podcast.id) } }, Modifier.weight(1f).fillMaxHeight()) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+                item("hero") { FeedHero(podcast, expanded) { expanded = !expanded } }
+                podcast.error?.let { error -> item("error") { Row(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Glyph(Mark.Warning, Danger, Modifier.size(18.dp)); Text(error, Modifier.weight(1f).padding(start = 8.dp), color = Danger, fontSize = 14.sp); TextButton({ repo.scope.launch { repo.refresh(podcast.id) } }) { Text("Retry", color = Orange) } } } }
+                if (episodes.isEmpty()) item("empty") { Text(if (podcast.hidePlayed && library.episodes.any { it.podcastId == podcast.id }) "No unplayed episodes. The eye shows played ones." else "No audio episodes in this feed yet.", Modifier.padding(20.dp), color = Muted, fontSize = 15.sp) }
+                items(episodes, key = { it.id }) { episode ->
+                    val row: @Composable () -> Unit = {
+                        EpisodeRow(episode, podcast, false, downloads[episode.id], player, actions,
+                            selecting = selecting, selected = episode.id in selectedIds,
+                            toggleSelection = { toggleSelection(episode.id) },
+                            selectRange = { above -> selection = (selectedIds + episodeRange(episodes, episode.id, above)).toList() })
+                    }
+                    SwipeRow(episode, actions, enabled = !selecting, content = row)
+                }
+            }
+          }
+          if (episodes.size > 50) EpisodeScrollbar(listState, Modifier.fillMaxHeight())
+        }
+    }
+    pendingAction?.let { action ->
+        val targets = library.episodes.filter { it.id in pendingIds }
+        val removed = targets.count { it.localFile != null && (action == "delete" || library.effective(it.podcastId).deleteFinished) }
+        AlertDialog(onDismissRequest = { pendingAction = null },
+            title = { Text(if (action == "delete") "Delete selected downloads?" else "Mark selected episodes played?") },
+            text = { Text("${if (removed == 1) "This deletes 1 downloaded episode" else "This deletes $removed downloaded episodes"}. Episodes stay in the podcast.") },
+            confirmButton = { TextButton({ execute(action, pendingIds.toSet()) }) { Text(if (action == "delete") "Delete downloads" else "Mark played", color = if (action == "delete") Danger else Orange) } },
+            dismissButton = { TextButton({ pendingAction = null }) { Text("Cancel", color = Ink) } })
     }
 }
 
-@Composable private fun EpisodeRow(episode: Episode, podcast: Podcast?, mixed: Boolean, download: DownloadProgress?, player: PlayerSnapshot, repo: PodcastRepository, play: (Episode) -> Unit) {
+/** The cover hangs from the bar; title beside it, description below (tap to read it all). */
+@Composable private fun FeedHero(podcast: Podcast, expanded: Boolean, toggle: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(40.dp).background(Chrome))
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
+                Artwork(podcast.artwork, podcast.title, Modifier.size(116.dp).shadow(14.dp, CoverShape), CoverShape)
+                Text(podcast.title, Modifier.weight(1f).padding(start = 14.dp, bottom = 2.dp), fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (podcast.description.isNotBlank()) Text(podcast.description, Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) "Show less" else "Show full description", onClick = toggle).padding(horizontal = 16.dp, vertical = 12.dp),
+            color = Muted, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 20.sp)
+    }
+}
+
+// ---- Episode row ---------------------------------------------------------------------------------
+
+/** Swipe a row toward the start to mark it played (or unplayed). The row's own controls stay as they are. */
+@Composable private fun SwipeRow(episode: Episode, actions: EpisodeActions, enabled: Boolean = true, content: @Composable () -> Unit) {
+    var offset by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(1) }
+    val label = if (episode.played) "Mark unplayed" else "Mark played"
+    val armed = -offset > width * .32f
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(armed) { if (armed) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width }.clipToBounds().semantics { customActions = if (enabled) listOf(CustomAccessibilityAction(label) { actions.setPlayed(episode, !episode.played); true }) else emptyList() }) {
+        if (offset < 0f) Row(Modifier.matchParentSize().background(Raised).padding(end = 22.dp), horizontalArrangement = Arrangement.Absolute.Right, verticalAlignment = Alignment.CenterVertically) {
+            Glyph(Mark.Check, if (armed) Orange else Muted, Modifier.size(20.dp))
+            Text(label, Modifier.padding(start = 8.dp), color = if (armed) Ink else Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        }
+        Box(Modifier.offset { IntOffset(offset.roundToInt(), 0) }.background(Background).draggable(
+            enabled = enabled,
+            orientation = Orientation.Horizontal,
+            state = rememberDraggableState { delta -> offset = (offset + delta).coerceIn(-width.toFloat(), 0f) },
+            onDragStopped = { velocity ->
+                if (-offset > width * .32f || velocity < -2600f) {
+                    actions.setPlayed(episode, !episode.played)
+                    animate(offset, -width.toFloat()) { value, _ -> offset = value }
+                    // The row may stay (played rows shown, or the Downloaded list); bring it back.
+                    animate(offset, 0f) { value, _ -> offset = value }
+                } else animate(offset, 0f) { value, _ -> offset = value }
+            })) { content() }
+    }
+}
+
+/**
+ * One episode, identical in a feed and in Downloaded. Art (with a progress sliver once started),
+ * title and description; age, length and the primary action on the right; options beside it.
+ */
+@Composable private fun EpisodeRow(episode: Episode, podcast: Podcast?, mixed: Boolean, download: DownloadProgress?, player: PlayerSnapshot, actions: EpisodeActions,
+    selecting: Boolean = false, selected: Boolean = false, toggleSelection: (() -> Unit)? = null, selectRange: ((Boolean) -> Unit)? = null) {
     var expanded by rememberSaveable(episode.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val current = player.id == episode.id
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Artwork(episode.artwork ?: podcast?.artwork, episode.title, Modifier.size(48.dp))
-            Column(Modifier.weight(1f).clickable(onClickLabel = if (expanded) "Hide episode details" else "Show episode details") { expanded = !expanded }.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }.padding(top = 1.dp)) {
-                Text(episode.title, fontWeight = FontWeight.Medium, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, lineHeight = 21.sp)
-                if (mixed) Text(podcast?.title.orEmpty(), Modifier.padding(top = 2.dp), color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!expanded && episode.description.isNotBlank()) Text(episode.description, Modifier.padding(top = 4.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 18.sp)
-                if (episode.played) Text("Played", Modifier.padding(top = 3.dp), color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+    val position = if (current) player.position else episode.position
+    val total = (if (current) player.duration else null) ?: episode.duration
+    val started = !episode.played && position > 1000 && total != null && total > 0
+    Column(Modifier.fillMaxWidth().background(if (selected) Orange.copy(alpha = .09f) else Background).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            if (selecting) Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                Checkbox(selected, { toggleSelection?.invoke() }, Modifier.semantics { contentDescription = "Select ${episode.title}" }, colors = CheckboxDefaults.colors(checkedColor = Orange, checkmarkColor = Chrome, uncheckedColor = Muted))
+            } else Box(Modifier.size(56.dp).clip(PodMedium)) {
+                Artwork(episode.artwork ?: podcast?.artwork, podcast?.title ?: episode.title, Modifier.fillMaxSize(), PodMedium)
+                if (started) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Chrome.copy(alpha = .85f))) {
+                    Box(Modifier.fillMaxWidth((position.toFloat() / total!!).coerceIn(0f, 1f)).fillMaxHeight().background(TimeBlue))
+                }
             }
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(96.dp)) {
-                if (episode.published > 0) Text(age(episode.published), color = Muted, fontSize = 11.sp, lineHeight = 14.sp)
-                val position = if (current) player.position else episode.position
-                val total = (if (current) player.duration else null) ?: episode.duration
-                total?.let { Text(if (position > 0 && !episode.played) "${duration(position)} / ${duration(it)}" else duration(it), color = TimeBlue, fontSize = 12.sp, lineHeight = 16.sp) }
-                Row {
-                  when {
-                    current || episode.localFile != null -> Action(if (current && player.playing) Icons.Outlined.PauseCircleOutline else Icons.Outlined.PlayCircleOutline, "${if (current && player.playing) "Pause" else "Play"} ${episode.title}", tint = Orange) { play(episode) }
-                    download != null -> Action(Icons.Outlined.Close, "Cancel download ${episode.title}") { repo.cancelDownload(episode.id) }
-                    else -> Action(Icons.Outlined.Download, "Download ${episode.title}", tint = TimeBlue) { repo.requestDownload(episode.id) }
-                  }
-                  Box {
-                    Action(Icons.Outlined.MoreHoriz, "Episode options ${episode.title}") { menu = true }
-                    DropdownMenu(menu, { menu = false }) {
-                        if (episode.localFile == null) DropdownMenuItem(text = { Text("Stream") }, onClick = { menu = false; play(episode) })
-                        DropdownMenuItem(text = { Text(if (episode.played) "Mark unplayed" else "Mark played") }, onClick = { menu = false; repo.scope.launch { repo.markPlayed(episode.id, !episode.played) } })
-                        if (episode.localFile != null) DropdownMenuItem(text = { Text("Delete download") }, onClick = { menu = false; repo.scope.launch { repo.deleteDownload(episode.id) } })
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp).clickable(onClickLabel = if (selecting) "Toggle selection" else if (expanded) "Hide episode details" else "Show episode details") { if (selecting) toggleSelection?.invoke() else expanded = !expanded }.semantics { stateDescription = if (selecting) { if (selected) "Selected" else "Not selected" } else if (expanded) "Expanded" else "Collapsed" }) {
+                Text(episode.title, color = if (episode.played) Muted else Ink, fontWeight = FontWeight.Medium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, lineHeight = 21.sp)
+                if (mixed && podcast != null) Text(podcast.title, Modifier.padding(top = 1.dp).clickable(onClickLabel = "Open ${podcast.title}") { actions.openPodcast(podcast.id, episode.id) }, color = Ink.copy(alpha = .8f), fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!expanded && episode.description.isNotBlank()) Text(episode.description, Modifier.padding(top = 3.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Row(Modifier.padding(end = 10.dp, top = 1.dp).clearAndSetSemantics {
+                    contentDescription = listOfNotNull(if (current) "Now playing" else if (episode.played) "Played" else null, if (episode.published > 0) "Published ${age(episode.published).lowercase()}${if (age(episode.published) == "Today") "" else " ago"}" else null, total?.let { if (started) "${length(it - position)} left" else length(it) }).joinToString(", ")
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    if (current) SoundWaves(player.playing, Modifier.padding(end = 5.dp).size(13.dp))
+                    else if (episode.played) Glyph(Mark.Check, Muted, Modifier.padding(end = 4.dp).size(13.dp))
+                    // Once started, what is left matters more than how old it is.
+                    if (episode.published > 0 && !started) Text(shortAge(episode.published), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+                    if (episode.published > 0 && !started && total != null) Text(" · ", color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+                    total?.let { Text(if (started) "${length(it - position)} left" else length(it), color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp, style = Figures) }
+                }
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    when {
+                        current || episode.localFile != null -> PlayPause(current && player.playing, 46.dp, busy = current && player.buffering, label = "${if (current && player.playing) "Pause" else "Play"} ${episode.title}") { actions.toggle(episode) }
+                        download != null -> DownloadAction(download, "Cancel download ${episode.title}") { actions.cancelDownload(episode) }
+                        else -> DownloadAction(null, "Download ${episode.title}") { actions.download(episode) }
                     }
-                  }
-                }
-            }
-        }
-        if (expanded) Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Hide episode details") { expanded = false }.padding(top = 8.dp)) {
-            if (episode.description.isNotBlank()) Text(episode.description, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
-            if (episode.published > 0) Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(episode.published)), Modifier.padding(top = 8.dp), color = TimeBlue, fontSize = 12.sp, lineHeight = 16.sp)
-        }
-        download?.let { progress ->
-            if (progress.total > 0) LinearProgressIndicator(progress = { (progress.bytes.toFloat() / progress.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = TimeBlue)
-            else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = TimeBlue)
-            Text(if (progress.total > 0) "${progress.bytes * 100 / progress.total}% · ${progress.bytes / 1024} / ${progress.total / 1024} KB" else "${progress.bytes / 1024} KB", color = TimeBlue, fontSize = 12.sp)
-        }
-        episode.downloadError?.let { error -> Row(verticalAlignment = Alignment.CenterVertically) { Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, fontSize = 12.sp); TextButton({ repo.requestDownload(episode.id) }) { Text("Retry") } } }
-        if (current && player.error != null) Row(verticalAlignment = Alignment.CenterVertically) { Text(player.error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, fontSize = 12.sp); TextButton({ play(episode) }) { Text("Retry playback") } }
-    }
-}
-private fun duration(milliseconds: Long): String { val sec = milliseconds / 1000; return if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec % 3600 / 60, sec % 60) else "%d:%02d".format(sec / 60, sec % 60) }
-private fun age(published: Long): String {
-    val days = (System.currentTimeMillis() - published).coerceAtLeast(0) / 86400000
-    fun units(count: Long, unit: String) = "$count $unit${if (count == 1L) "" else "s"}"
-    return when { days == 0L -> "Today"; days < 7 -> units(days, "day"); days < 30 -> units(days / 7, "week"); days < 365 -> units(days / 30, "month"); else -> units(days / 365, "year") }
-}
-
-@Composable private fun SettingsScreen(library: Library, podcastId: String?, repo: PodcastRepository, back: () -> Unit, unsubscribe: (Podcast) -> Unit) {
-    val podcast = library.podcast(podcastId.orEmpty())
-    val effective = if (podcast == null) library.preferences else library.effective(podcast.id)
-    var pendingOrder by remember { mutableStateOf<EpisodeOrder?>(null) }
-    var confirmUnsubscribe by remember { mutableStateOf(false) }
-    val downloads = library.episodes.count { it.podcastId == podcastId && it.localFile != null }
-    val scroll = rememberLazyListState()
-    fun speed(value: Float) { repo.scope.launch { if (podcast == null) repo.setPreferences { it.copy(speed = value) } else repo.setOverrides(podcast.id) { it.copy(speed = value) } } }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Chrome).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { Action(Icons.Outlined.ArrowBack, "Back", onClick = back); Text(if (podcast == null) "General settings" else podcast.title, Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        LazyColumn(state = scroll, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item("speed") {
-                SettingLabel("Playback speed", podcast?.overrides?.speed != null, { repo.scope.launch { podcast?.let { repo.setOverrides(it.id) { o -> o.copy(speed = null) } } } })
-                SpeedControl(effective.speed, ::speed)
-            }
-            item("auto") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Auto-download new episodes", Modifier.weight(1f).padding(end = 12.dp), fontWeight = FontWeight.Medium)
-                    Switch(effective.autoDownload, { value -> repo.scope.launch { if (podcast == null) repo.setPreferences { it.copy(autoDownload = value) } else repo.setOverrides(podcast.id) { it.copy(autoDownload = value) } } }, modifier = Modifier.semantics { contentDescription = "Auto-download new episodes" })
-                }
-                if (podcast?.overrides?.autoDownload != null) DefaultAction("Use default for auto-download") { repo.scope.launch { repo.setOverrides(podcast.id) { it.copy(autoDownload = null) } } }
-            }
-            item("delete") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Delete finished episodes", Modifier.weight(1f).padding(end = 12.dp), fontWeight = FontWeight.Medium)
-                    Switch(effective.deleteFinished, { value -> repo.scope.launch { if (podcast == null) repo.setPreferences { it.copy(deleteFinished = value) } else repo.setOverrides(podcast.id) { it.copy(deleteFinished = value) } } }, modifier = Modifier.semantics { contentDescription = "Delete finished episodes" })
-                }
-                if (podcast?.overrides?.deleteFinished != null) DefaultAction("Use default for deleting finished episodes") { repo.scope.launch { repo.setOverrides(podcast.id) { it.copy(deleteFinished = null) } } }
-            }
-            item("sort") {
-                SettingLabel("Episode order", podcast?.overrides?.order != null, { repo.scope.launch { podcast?.let { repo.setOverrides(it.id) { o -> o.copy(order = null) } } } })
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    EpisodeOrder.entries.forEachIndexed { index, order -> SegmentedButton(selected = effective.order == order, onClick = {
-                        if (effective.order == order) return@SegmentedButton
-                        if (podcast != null) repo.scope.launch { repo.setOverrides(podcast.id) { it.copy(order = order) } }
-                        else if (library.podcasts.any { it.overrides.order != null }) pendingOrder = order else repo.scope.launch { repo.changeOrder(order, false) }
-                    }, shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(if (order == EpisodeOrder.OLDEST) "Oldest first" else "Newest first") } }
-                }
-            }
-            if (podcast != null) {
-                item("bulk") {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFF383B40))
-                    TextButton({ repo.scope.launch { repo.markAll(podcast.id, true) } }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 12.dp)) { Text("Mark all played") }
-                    TextButton({ repo.scope.launch { repo.markAll(podcast.id, false) } }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 12.dp)) { Text("Mark all unplayed") }
-                }
-                item("unsubscribe") { TextButton({ if (downloads > 0) confirmUnsubscribe = true else unsubscribe(podcast) }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 12.dp)) { Text("Unsubscribe", color = MaterialTheme.colorScheme.error) } }
-            }
-        }
-    }
-    pendingOrder?.let { order -> AlertDialog(onDismissRequest = { pendingOrder = null }, title = { Text("Update custom orders too?") }, text = { Text("Some podcasts use their own episode order.") }, confirmButton = { TextButton({ pendingOrder = null; repo.scope.launch { repo.changeOrder(order, true) } }) { Text("Update all") } }, dismissButton = { TextButton({ pendingOrder = null; repo.scope.launch { repo.changeOrder(order, false) } }) { Text("Keep custom") } }) }
-    if (confirmUnsubscribe && podcast != null) AlertDialog(onDismissRequest = { confirmUnsubscribe = false }, title = { Text("Unsubscribe from ${podcast.title}?") }, text = { Text("This also deletes $downloads downloaded ${if (downloads == 1) "episode" else "episodes"}.") }, confirmButton = { TextButton({ confirmUnsubscribe = false; unsubscribe(podcast) }) { Text("Unsubscribe", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ confirmUnsubscribe = false }) { Text("Cancel") } })
-}
-@Composable private fun DefaultAction(label: String, reset: () -> Unit) { TextButton(reset, modifier = Modifier.semantics { contentDescription = label }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Use default", fontSize = 12.sp, lineHeight = 16.sp) } }
-@Composable private fun SettingLabel(text: String, custom: Boolean, reset: () -> Unit) { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(text, Modifier.weight(1f), fontWeight = FontWeight.Medium); if (custom) DefaultAction("Use default for $text", reset) } }
-@Composable private fun QuietSlider(value: Float, change: (Float) -> Unit, finished: () -> Unit, range: ClosedFloatingPointRange<Float>, label: String, modifier: Modifier = Modifier, steps: Int = 0, subtle: Boolean = false) {
-    val interaction = remember { MutableInteractionSource() }
-    val colors = SliderDefaults.colors(thumbColor = TimeBlue, activeTrackColor = TimeBlue.copy(alpha = if (subtle) .65f else 1f), inactiveTrackColor = Color(0xFF353940), activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent)
-    Slider(value = value, onValueChange = change, onValueChangeFinished = finished, valueRange = range, steps = steps, interactionSource = interaction, colors = colors,
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
-        thumb = { Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) { SliderDefaults.Thumb(interaction, colors = colors, thumbSize = if (subtle) DpSize(12.dp, 12.dp) else DpSize(16.dp, 16.dp)) } },
-        track = { SliderDefaults.Track(it, Modifier.height(if (subtle) 2.dp else 4.dp), colors = colors, thumbTrackGapSize = 0.dp, drawStopIndicator = {}) })
-}
-@Composable private fun SpeedControl(speed: Float, change: (Float) -> Unit, reset: (() -> Unit)? = null) {
-    var preview by remember(speed) { mutableFloatStateOf(speed) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(speedLabel(preview), color = TimeBlue, fontWeight = FontWeight.Medium, modifier = Modifier.widthIn(min = 48.dp))
-        QuietSlider(preview, { preview = (it * 4).roundToLong() / 4f }, { change(preview) }, .5f..3f, "Playback speed", Modifier.weight(1f), steps = 9, subtle = true)
-        if (reset != null) DefaultAction("Use default for playback speed", reset)
-    }
-}
-private fun speedLabel(speed: Float) = "${java.math.BigDecimal(speed.toString()).stripTrailingZeros().toPlainString()}×"
-
-@Composable private fun MiniPlayer(episode: Episode, podcast: Podcast?, player: PlayerSnapshot, expand: () -> Unit, toggle: () -> Unit) {
-    val position = if (player.id == episode.id) player.position else episode.position
-    val total = (if (player.id == episode.id) player.duration else null) ?: episode.duration
-    Column(Modifier.fillMaxWidth().background(Chrome).navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable(onClickLabel = "Expand player", onClick = expand).semantics { contentDescription = "Expand player" }.padding(start = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Artwork(podcast?.artwork ?: episode.artwork, podcast?.title ?: episode.title, Modifier.size(48.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(episode.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
-                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(podcast?.title.orEmpty(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-                        Text(duration(position), color = TimeBlue, fontSize = 12.sp, lineHeight = 16.sp)
+                    Box {
+                        Tool(Mark.More, "Episode options ${episode.title}", Modifier.size(width = 38.dp, height = 48.dp), tint = Muted, glyph = 20.dp) { menu = true }
+                        DropdownMenu(menu, { menu = false }) {
+                            if (toggleSelection != null) MenuItem(if (selected) "Deselect episode" else "Select episode") { menu = false; toggleSelection() }
+                            if (selectRange != null) {
+                                MenuItem("Select all above") { menu = false; selectRange(true) }
+                                MenuItem("Select all below") { menu = false; selectRange(false) }
+                                HorizontalDivider(color = Hairline)
+                            }
+                            if (episode.localFile == null && !current) MenuItem("Stream now") { menu = false; actions.toggle(episode) }
+                            MenuItem(if (episode.played) "Mark unplayed" else "Mark played") { menu = false; actions.setPlayed(episode, !episode.played) }
+                            if (episode.localFile != null) MenuItem("Delete download", danger = true) { menu = false; actions.deleteDownload(episode) }
+                        }
                     }
-                    if (total != null && total > 0) LinearProgressIndicator(progress = { (position.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(2.dp), color = TimeBlue, trackColor = Color(0xFF353940), drawStopIndicator = {})
                 }
             }
-            Action(if (player.id == episode.id && player.playing) Icons.Outlined.PauseCircleOutline else Icons.Outlined.PlayCircleOutline, if (player.id == episode.id && player.playing) "Pause" else "Play", Modifier.padding(end = 8.dp).size(52.dp), tint = Orange, onClick = toggle)
         }
+        if (expanded) Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Hide episode details") { expanded = false }.padding(top = 10.dp, end = 10.dp)) {
+            if (episode.description.isNotBlank()) Text(episode.description, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
+            if (episode.published > 0) Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(episode.published)), Modifier.padding(top = 8.dp), color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+        episode.downloadError?.let { error -> Row(Modifier.padding(start = 68.dp), verticalAlignment = Alignment.CenterVertically) { Text(error, Modifier.weight(1f), color = Danger, fontSize = 13.sp); TextButton({ actions.download(episode) }) { Text("Retry", color = Orange) } } }
+        if (current && player.error != null) Row(Modifier.padding(start = 68.dp), verticalAlignment = Alignment.CenterVertically) { Text(player.error, Modifier.weight(1f), color = Danger, fontSize = 13.sp); TextButton({ actions.toggle(episode) }) { Text("Retry playback", color = Orange) } }
     }
 }
 
-@Composable private fun FullPlayer(episode: Episode, podcast: Podcast?, speed: Float, player: PlayerSnapshot, collapse: () -> Unit, toggle: () -> Unit, changeSpeed: (Float) -> Unit, retry: () -> Unit, customSpeed: Boolean, resetSpeed: () -> Unit, seekTo: (Long) -> Unit) {
-    val total = (if (player.id == episode.id) player.duration else null) ?: episode.duration
-    val currentPosition = if (player.id == episode.id) player.position else episode.position
-    var seeking by remember { mutableStateOf(false) }
-    var preview by remember(episode.id) { mutableFloatStateOf(currentPosition.toFloat()) }
-    fun seek(delta: Long) { seekTo((currentPosition + delta).coerceIn(0L, total ?: Long.MAX_VALUE)) }
-    Column(Modifier.fillMaxSize().background(Background).pointerInput(Unit) { detectTapGestures {} }) {
-        Row(Modifier.fillMaxWidth().background(Chrome), verticalAlignment = Alignment.CenterVertically) { Action(Icons.Outlined.KeyboardArrowDown, "Collapse player", onClick = collapse) }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-          val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
-          val coverSize = minOf((maxWidth - 48.dp) * .82f, (maxHeight * .30f / fontScale).coerceIn(140.dp, 310.dp))
-          Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Artwork(episode.artwork ?: podcast?.artwork, episode.title, Modifier.size(coverSize))
-            Text(episode.title, Modifier.fillMaxWidth().padding(top = 20.dp), fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold)
-            Text(podcast?.title.orEmpty(), Modifier.fillMaxWidth().padding(top = 6.dp), color = Muted, fontSize = 15.sp)
-            Spacer(Modifier.height(16.dp))
-            if (total != null && total > 0) {
-                QuietSlider(if (seeking) preview.coerceIn(0f, total.toFloat()) else currentPosition.toFloat().coerceIn(0f, total.toFloat()), { seeking = true; preview = it }, { seekTo(preview.toLong()); seeking = false }, 0f..total.toFloat(), "Episode position", Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(duration(if (seeking) preview.toLong() else currentPosition), color = TimeBlue); Text(duration(total), color = TimeBlue) }
-            } else Text(duration(currentPosition), Modifier.fillMaxWidth(), color = TimeBlue)
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) { Action(Icons.Outlined.Replay, "Back 15 seconds", Modifier.size(56.dp)) { seek(-15000) }; Text("−15 s", color = TimeBlue, fontSize = 12.sp) }
-                IconButton(toggle, Modifier.size(88.dp)) { Icon(if (player.id == episode.id && player.playing) Icons.Outlined.PauseCircleOutline else Icons.Outlined.PlayCircleOutline, if (player.id == episode.id && player.playing) "Pause" else "Play", Modifier.size(76.dp), tint = Orange) }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) { Action(Icons.Outlined.Forward30, "Forward 30 seconds", Modifier.size(56.dp)) { seek(30000) }; Text("+30 s", color = TimeBlue, fontSize = 12.sp) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { TextButton({ seek(-60000) }) { Text("−60 s", color = TimeBlue) }; TextButton({ seek(60000) }) { Text("+60 s", color = TimeBlue) } }
-            if (player.buffering) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp), color = TimeBlue)
-            player.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp); TextButton(retry) { Text("Retry playback") } }
-            SpeedControl(speed, changeSpeed, if (customSpeed) resetSpeed else null)
-          }
-        }
-    }
+@Composable fun MenuItem(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(text, fontSize = 16.sp, color = if (danger) Danger else Ink) }, onClick = onClick, modifier = Modifier.heightIn(min = 50.dp))
 }
-

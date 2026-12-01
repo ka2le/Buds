@@ -1,0 +1,10 @@
+Tapped General settings
+Tapped Playback groups
+Tapped Queue Alpha
+Tapped Group with another podcast
+Tapped How to group
+Tapped Queue Beta
+Tapped Group with another podcast
+Tapped Queue Alpha
+Tapped Close settings
+PASS: final compact/larger text, grouping help, Back cancels transfer, grouped action and settings dismissal

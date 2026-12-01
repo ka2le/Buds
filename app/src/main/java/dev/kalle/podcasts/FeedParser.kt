@@ -82,7 +82,7 @@ object FeedNetwork {
         repeat(6) { redirect ->
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000; readTimeout = 20000; instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Podcasts/1.0 (Android RSS reader)")
+                setRequestProperty("User-Agent", "Buds/1.0.0 (Android RSS reader)")
             }
             val status = try { connection.responseCode } catch (e: Exception) { connection.disconnect(); throw e }
             if (status !in listOf(301, 302, 303, 307, 308)) return connection

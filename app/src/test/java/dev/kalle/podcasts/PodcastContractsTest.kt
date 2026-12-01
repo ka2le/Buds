@@ -51,6 +51,23 @@ class PodcastContractsTest {
         assertEquals(1, refreshed.newEpisodeIds.size)
         assertNotNull(refreshed.library.episodes.find { it.identity == "gone" })
     }
+    @Test fun refreshWithoutArtworkRetainsSavedPodcastAndEpisodeCovers() {
+        val show = podcast.copy(artwork = "https://example.com/show.png")
+        val initial = mergeFeed(Library(podcasts = listOf(show)), show,
+            ParsedFeed("Show", "", show.artwork, listOf(raw().copy(artwork = "https://example.com/episode.png"))), 1).library
+        for (missing in listOf(null, "", "  ")) {
+            val refreshed = mergeFeed(initial, initial.podcasts.single(),
+                ParsedFeed("Updated", "", missing, listOf(raw().copy(artwork = missing), raw("new"))), 2).library
+            assertEquals(show.artwork, refreshed.podcasts.single().artwork)
+            assertEquals("https://example.com/episode.png", refreshed.episodes.first { it.identity == "one" }.artwork)
+            assertNull(refreshed.episodes.first { it.identity == "new" }.artwork)
+        }
+        val replaced = mergeFeed(initial, initial.podcasts.single(),
+            ParsedFeed("Updated", "", "https://example.com/new-show.png",
+                listOf(raw().copy(artwork = "https://example.com/new-episode.png"))), 3).library
+        assertEquals("https://example.com/new-show.png", replaced.podcasts.single().artwork)
+        assertEquals("https://example.com/new-episode.png", replaced.episodes.single().artwork)
+    }
     @Test fun independentOverridesContinueToInherit() {
         val custom = Overrides(speed = 1.5f)
         val global = Preferences(speed = 2f, autoDownload = true, deleteFinished = false, order = EpisodeOrder.NEWEST)
@@ -79,5 +96,96 @@ class PodcastContractsTest {
         assertFalse(shouldDeleteFinished(e.copy(played = true), Preferences()))
         assertTrue(shouldDeleteFinished(e.copy(played = true, localFile = "file"), Preferences()))
         assertFalse(shouldDeleteFinished(e.copy(played = true, localFile = "file"), Preferences(deleteFinished = false)))
+    }
+    @Test fun rangeSelectionUsesVisibleOrderIncludesAnchorAndSkipsHiddenEpisodes() {
+        val base = mergeFeed(Library(podcasts = listOf(podcast)), podcast, ParsedFeed("Show", "", null,
+            listOf(raw("a", 1), raw("hidden", 2), raw("b", 3), raw("c", 4))), 1).library
+        val library = base.copy(episodes = base.episodes.map { if (it.identity == "hidden") it.copy(played = true) else it })
+        fun id(key: String) = library.episodes.first { it.identity == key }.id
+        val oldest = library.visibleEpisodes(podcast)
+        assertEquals(setOf(id("a"), id("b")), episodeRange(oldest, id("b"), above = true))
+        assertEquals(setOf(id("b"), id("c")), episodeRange(oldest, id("b"), above = false))
+        val newest = library.copy(preferences = Preferences(order = EpisodeOrder.NEWEST)).visibleEpisodes(podcast)
+        assertEquals(setOf(id("c"), id("b")), episodeRange(newest, id("b"), above = true))
+        assertEquals(setOf(id("b"), id("a")), episodeRange(newest, id("b"), above = false))
+        assertEquals(setOf(id("a")), episodeRange(oldest, id("a"), above = true))
+        assertEquals(setOf(id("c")), episodeRange(oldest, id("c"), above = false))
+        assertTrue(episodeRange(oldest, "missing", above = true).isEmpty())
+        assertTrue(episodeRange(emptyList(), id("b"), above = false).isEmpty())
+    }
+    @Test fun bulkPlayedChangesOnlySelectedEpisodesAndSupersedesTheirPendingUndo() {
+        val base = mergeFeed(Library(podcasts = listOf(podcast)), podcast, ParsedFeed("Show", "", null,
+            listOf(raw("a"), raw("b"))), 1).library
+        val a = base.episodes[0].copy(position = 12000, localFile = "a.audio")
+        val b = base.episodes[1].copy(podcastId = "another", position = 15000, played = true)
+        val library = base.copy(episodes = listOf(a, b), pendingDeletes = listOf(a.id, b.id))
+        val played = library.markSelected(setOf(a.id, "missing"), true)
+        assertTrue(played.episode(a.id)!!.played)
+        assertEquals(12000L, played.episode(a.id)!!.position)
+        assertEquals("a.audio", played.episode(a.id)!!.localFile)
+        assertEquals(b, played.episode(b.id))
+        assertEquals(listOf(b.id), played.pendingDeletes)
+        val unplayed = played.markSelected(setOf(a.id), false)
+        assertFalse(unplayed.episode(a.id)!!.played)
+        assertEquals(0L, unplayed.episode(a.id)!!.position)
+        assertEquals(b, unplayed.episode(b.id))
+    }
+    @Test fun playNextUsesPodcastOrderAndSkipsPlayedOrUndownloaded() {
+        val e = mergeFeed(Library(podcasts = listOf(podcast)), podcast, ParsedFeed("Show", "", null, listOf(raw("a", 1), raw("b", 2), raw("c", 3), raw("d", 4))), 1).library.episodes
+        fun id(identity: String) = e.first { it.identity == identity }.id
+        val episodes = e.map { x -> when (x.identity) { "a" -> x.copy(localFile = "a"); "b" -> x.copy(localFile = "b", played = true); "c" -> x.copy(localFile = "c"); else -> x } }
+        val library = Library(podcasts = listOf(podcast), episodes = episodes)
+        assertEquals(listOf("a", "b", "c"), library.downloaded().map { it.identity })
+        assertEquals(id("c"), library.nextDownloaded(id("a"))?.id)      // b is played, d is not downloaded
+        assertEquals(id("a"), library.nextDownloaded(id("c"))?.id)      // nothing below: back to the top
+        assertNull(library.copy(episodes = episodes.filter { it.identity != "a" }).nextDownloaded(id("c")))
+    }
+    @Test fun playbackDrainsOwnDownloadsThenUsesGroupPriorityAndEachPodcastSort() {
+        fun ep(id: String, pod: String, date: Long, downloaded: Boolean = true, played: Boolean = false) =
+            Episode(id, pod, id, id, "", "https://example.com/audio", published = date, localFile = if (downloaded) id else null, played = played)
+        val a = podcast.copy(id = "a")
+        val b = podcast.copy(id = "b", overrides = Overrides(order = EpisodeOrder.NEWEST))
+        val c = podcast.copy(id = "c")
+        val isolated = podcast.copy(id = "isolated")
+        val episodes = listOf(ep("a1", "a", 100), ep("a2", "a", 200), ep("b1", "b", 1), ep("b2", "b", 2),
+            ep("b3", "b", 3, played = true), ep("b4", "b", 4, downloaded = false), ep("c1", "c", 0), ep("i1", "isolated", 0))
+        val library = Library(podcasts = listOf(a, b, c, isolated), episodes = episodes, playbackGroups = listOf(listOf("b", "c", "a")))
+        assertEquals("a2", library.nextDownloaded("a1")?.id) // Own podcast wins over higher ranked shows.
+        val drained = library.copy(episodes = episodes.map { if (it.id == "a1") it.copy(played = true) else it })
+        assertEquals("b2", drained.nextDownloaded("a2")?.id) // Highest ranked podcast, newest unplayed download.
+        val bDrained = drained.copy(episodes = drained.episodes.map { if (it.podcastId == "b") it.copy(played = true) else it })
+        assertEquals("c1", bDrained.nextDownloaded("a2")?.id)
+        assertNull(library.nextDownloaded("i1"))
+        assertNull(library.copy(playbackGroups = emptyList(), episodes = listOf(episodes.first(), episodes.last())).nextDownloaded("a1"))
+        assertNull(library.nextDownloaded("missing"))
+    }
+    @Test fun playbackGroupingMovesSplitsNormalizesAndKeepsHomeOrderIndependent() {
+        val pods = listOf("a", "b", "c", "d").map { podcast.copy(id = it) }
+        val initial = Library(podcasts = pods)
+        assertEquals(listOf(listOf("a"), listOf("b"), listOf("c"), listOf("d")), initial.playbackLayout())
+        val grouped = initial.movePlayback("b", "a", PlaybackPlacement.JOIN).movePlayback("c", "a", PlaybackPlacement.BEFORE)
+        assertEquals(listOf(listOf("c", "a", "b"), listOf("d")), grouped.playbackLayout())
+        val ranked = grouped.movePlayback("b", "c", PlaybackPlacement.BEFORE)
+        assertEquals(listOf("b", "c", "a"), ranked.playbackLayout().first())
+        val split = ranked.movePlayback("c", "d", PlaybackPlacement.OUTSIDE)
+        assertEquals(listOf(listOf("b", "a"), listOf("c"), listOf("d")), split.playbackLayout())
+        assertEquals(pods, split.podcasts)
+        assertEquals(split, split.movePlayback("a", "a", PlaybackPlacement.JOIN))
+        assertEquals(split, split.movePlayback("missing", "a", PlaybackPlacement.JOIN))
+        val normalized = initial.copy(playbackGroups = listOf(listOf("gone", "b", "b"), listOf("b", "a")))
+        assertEquals(listOf(listOf("b"), listOf("a"), listOf("c"), listOf("d")), normalized.playbackLayout())
+        assertEquals(listOf(listOf("a"), listOf("b"), listOf("d"), listOf("c")), initial.movePlayback("c", null, PlaybackPlacement.OUTSIDE).playbackLayout())
+        assertEquals(listOf(listOf("b"), listOf("a"), listOf("c"), listOf("d")), initial.movePlayback("a", "b", PlaybackPlacement.OUTSIDE_AFTER).playbackLayout())
+        assertEquals(listOf(listOf("b"), listOf("c", "a"), listOf("d")), ranked.movePlayback("b", "c", PlaybackPlacement.OUTSIDE).playbackLayout())
+    }
+    @Test fun podcastOverridesKeepGlobalPlayNext() {
+        assertFalse(Overrides(speed = 2f).effective(Preferences(playNext = false)).playNext)
+    }
+    @Test fun compactFormats() {
+        val day = 86400000L
+        assertEquals("Today", shortAge(1000, 2000)); assertEquals("3d", shortAge(0, 3 * day)); assertEquals("2w", shortAge(0, 15 * day)); assertEquals("5mo", shortAge(0, 150 * day)); assertEquals("2y", shortAge(0, 800 * day))
+        assertEquals("1 min", length(20_000)); assertEquals("42 min", length(42 * 60_000)); assertEquals("1 h 05", length(65 * 60_000))
+        assertEquals("1:02:03", clock(3_723_000)); assertEquals("0:09", clock(9_400))
+        assertEquals("1×", speedLabel(1f)); assertEquals("1.25×", speedLabel(1.25f)); assertEquals("1.3×", speedLabel(1.3000001f))
     }
 }

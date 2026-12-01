@@ -1,46 +1,105 @@
-# Podcasts
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="Buds — two beans talking">
+</p>
 
-Native Android podcast player built with Kotlin, Jetpack Compose and Media3. Android 9 or later; portrait. The app starts empty and subscribes only to RSS/Atom URLs entered by the user.
+<h1 align="center">Buds</h1>
+<p align="center">Your podcasts, at your pace.</p>
+<p align="center">
+  A native Android podcast player with offline downloads, thoughtful playback controls,<br>
+  and a library built from the feeds you choose.
+</p>
+<p align="center">
+  <a href="https://github.com/ka2le/Buds/releases/latest/download/Buds.apk"><b>Download Buds for Android</b></a>
+  · <a href="https://github.com/ka2le/Buds/releases">All releases</a>
+  · <a href="https://github.com/ka2le/Buds/issues">Report an issue</a>
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-9%2B-F0A15A?logo=android&logoColor=16171A" alt="Android 9 or later">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack_Compose-B6D7F1" alt="Kotlin and Jetpack Compose">
+  <a href="https://github.com/ka2le/Buds/actions/workflows/android.yml"><img src="https://github.com/ka2le/Buds/actions/workflows/android.yml/badge.svg" alt="Android build"></a>
+</p>
 
-## Run
+## Listen your way
 
-Open this folder in Android Studio, allow Gradle sync, select the `app` configuration and run on an Android device or emulator. SDK 36 and JDK 17+ are required (this workspace uses JDK 21). A persistent app-specific development signing key lives at `.signing/debug.keystore`, excluded from Git; it was generated for Podcasts, not copied from another app. Android's debug signing task can generate it at this project-specific path if absent. `build.ps1` also creates it explicitly when needed.
+- **Bring your own feeds.** Subscribe by RSS or Atom URL. Arrange podcast covers with a hold and drag, and pull down to refresh.
+- **Take episodes offline.** Download with one tap, keep artwork available offline, and pick up where you left off. Streaming is available from the episode menu.
+- **Stay in control.** A persistent mini player expands into a full player with seeking, short and long skips, and playback speeds from 0.5× to 3×. Notification, lock-screen and headset controls keep audio within reach.
+- **Keep each show how you like it.** Playback speed, automatic downloads, finished-episode cleanup and episode order inherit your defaults until you customize that podcast.
+- **Let the next download follow.** Continue through a podcast's unplayed downloads, then through an ordered playback group. Podcasts outside that group stay separate.
+- **Manage a backlog quickly.** Hide played episodes, swipe to mark them, select ranges for bulk actions, and scrub through long episode lists with the scrollbar.
 
-On this computer:
+Buds has no account, built-in podcast catalogue or analytics. It starts with an empty library and connects directly to the feed and media hosts you choose. Ads included in a podcast's audio remain part of that audio.
+
+## A look inside
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/library.png" width="290" alt="Podcast covers above downloaded episodes"><br><b>Your library and offline episodes</b></td>
+    <td align="center"><img src="docs/screenshots/episodes.png" width="290" alt="Episode selection and bulk actions with a persistent mini player"><br><b>Episode actions where you need them</b></td>
+  </tr>
+</table>
+
+Screenshots use development fixture feeds. The installed app includes no sample subscriptions.
+
+## Download and install
+
+1. On your Android phone, [download **Buds.apk**](https://github.com/ka2le/Buds/releases/latest/download/Buds.apk).
+2. Open the file. If Android asks, allow your browser or file manager to **install unknown apps**, then confirm the installation.
+3. Open **Buds**, tap **+**, paste a podcast's RSS/Atom feed URL and tap **Add**.
+
+**Requires Android 9 or later.** The APK is available from GitHub Releases; Google Play is not required. Each release includes a SHA-256 checksum file.
+
+To update, install the new APK over the old version. Official builds retain the same signing identity and package (`dev.kalle.podcasts`), including earlier builds named **Podcasts**. Keep the existing app installed to retain its library and downloads. Independently built APKs use a different local signing key and cannot replace official builds directly.
+
+## Getting started
+
+Tap a podcast cover to browse episodes. The download button becomes Play once the audio is ready; the episode menu also offers **Stream now**. Tap episode text for its full description and date.
+
+Tap the mini player to expand it. Collapse it to return to browsing. Settings is always at the top right; each podcast can inherit or override your general settings. **Playback groups** lets you decide which podcasts can continue into one another.
+
+Auto-download is off initially and only picks up new episodes discovered after subscribing. Finished-download cleanup and automatic playback continuation are on initially. Android may defer background refresh according to battery and device policy.
+
+## Build from source
+
+Buds is built with Kotlin, Jetpack Compose, Material 3 and Media3. It targets Android SDK 36 and supports Android 9 (API 28) onward.
+
+You'll need **JDK 17+** (JDK 21 recommended), **Android SDK 36** and an SDK path configured through Android Studio, `ANDROID_HOME` or your untracked `local.properties`.
+
+```sh
+git clone https://github.com/ka2le/Buds.git
+cd Buds
+```
+
+Open the project in Android Studio, sync Gradle, select **app** and run. Or use the included Gradle wrapper:
+
+```sh
+# macOS / Linux
+bash ./gradlew testDebugUnitTest assembleDebug assembleRelease
+
+# Windows
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
+```
+
+On Windows, the convenience script runs the tests, builds both variants and copies the optimized APK to `dist/Buds.apk`:
 
 ```powershell
 ./build.ps1
 ./install.ps1 -DeviceId emulator-5554
 ```
 
-`build.ps1` runs the JVM contract tests and builds both variants. `dist/Podcasts.apk` is the optimized, directly installable release APK, signed with this project's persistent development key so it can update existing installs. Android Studio Run uses the normal debug variant. Device selection is required by the install script; it never picks a connected phone implicitly. The wrapper uses Gradle 8.13, AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.00 and Media3 1.8.1. Existing JDK/SDK/Gradle cache are reused by path; generated caches and another app's signing material are not copied.
+Direct Gradle output is under `app/build/outputs/apk/`. A project-local development signing key is generated at `.signing/debug.keystore` when needed. Keys, SDK paths, build outputs and local research are excluded from Git. Back up your key if you distribute your own builds and want to update them later.
 
-## Use
+| Part | Location |
+| --- | --- |
+| Android app and resources | [`app/src/main/`](app/src/main/) |
+| Feed, storage and playback contract tests | [`app/src/test/`](app/src/test/) |
+| Architecture and detailed interaction guide | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) |
+| Product requirements | [`PRODUCT.md`](PRODUCT.md) |
+| Emulator checks and known limits | [`verification/VALIDATION.md`](verification/VALIDATION.md) |
+| Launcher icon source and exploration | [`design/icon-exploration/`](design/icon-exploration/) |
 
-- Tap **+**, paste a feed into **RSS URL**, then **Add**. The field stays ready for another URL. **Done** closes it. Adding an existing URL opens its feed.
-- Tap podcast artwork to browse it; hold and drag a cover to reorder, or use its accessibility move actions. Pull down to refresh. The eye toggles played episodes; downloaded episodes remain visible.
-- Tap the download action for offline audio. Progress and cancellation stay on that row. A completed download becomes Play. The overflow offers Stream, played state and delete actions. Tap episode text to expand its description and exact date.
-- Tap the mini player to expand it. Collapse/back returns to the same browsing task. Playback supports seeking, −15/+30 seconds, −60/+60 seconds and speed from 0.5× to 3×. Playback speed in the player edits the same podcast override as its settings.
-- General and podcast settings edit directly. Each podcast field inherits independently until customized; **Use default** resets that field. Global order changes offer **Keep custom** or **Update all** when custom orders exist.
+GitHub Actions runs JVM tests, release lint and an optimized build. Existing verification records cover emulator playback, offline audio and artwork, selection, playback groups and navigation. Physical-device listening and long-term vendor scheduling remain unverified; intermittent Android 17 emulator cold-start ANRs are recorded in the [playback-group validation](verification/playback-groups/VALIDATION.md).
 
-## Storage and lifecycle contracts
+## Feedback
 
-Application ID: `dev.kalle.podcasts`. `files/library.json` is written with Android `AtomicFile`; RSS merges preserve existing progress, played flags, downloaded files and episodes that leave rolling feeds. A damaged state file is preserved to a `library-recovery-*.json` copy and reported visibly, with Retry and Continue. Audio lives in app-private `files/audio/{episodeId}.audio`; incomplete `.part` files do not count as downloads.
-
-Media3 `MediaSessionService` owns playback, audio focus, headset disconnection, notification controls and real episode metadata. The activity connects only while started and guards stale asynchronous results, retries failed connections and provides explicit recovery. Selection and progress persist; relaunch restores paused, without starting network/audio playback. Playback completion marks played once and stops. With delete-finished enabled, active decoding stops before the local audio file is removed. Continuous autoplay is intentionally absent.
-
-Manual/visible refresh downloads use a foreground data-sync service. Scheduled network-constrained refresh runs with Android JobScheduler about every six hours; any auto-downloads discovered there execute within that job rather than attempting a prohibited background foreground-service start. Android may defer or interrupt scheduled jobs and foreground downloads according to device policy. A canceled/interrupted partial file is never shown as available offline. Automatic downloads only include new episodes discovered after initial subscription, never the initial archive.
-
-Unsubscribe cancels and joins that feed's download jobs, detaches only its active source and deletes only its stable-ID audio/partial files. Downloads require a confirmation; without downloaded files, local Undo is offered. There are no accounts, catalogues, production demo subscriptions, analytics or external storage permissions.
-
-## Verification
-
-Focused JVM tests cover namespaced RSS and Atom, relative URLs, identifiers, durations/dates, HTML descriptions, hostile/non-feed input, merge retention, independent inheritance, global sort override handling, played filtering and completion/deletion policy.
-
-```powershell
-$env:JAVA_HOME = 'E:/Codex/BedtimePlayer/.tools/jdk/jdk-21.0.12.1+1'
-$env:GRADLE_USER_HOME = 'E:/Codex/BedtimePlayer/.tools/gradle-home'
-./gradlew.bat testDebugUnitTest assembleDebug
-```
-
-The [validation record](verification/VALIDATION.md) covers the independent UI cleanup, emulator workflows, offline playback/art, completion/deletion policy, scheduled refresh/downloads and a live HTTPS RSS subscription. Screenshots and development-only fixture tools are under `verification/`. To run fixtures, start `python verification/tools/fixture_server.py`, use `adb -s emulator-5554 reverse tcp:8765 tcp:8765`, and enter `http://127.0.0.1:8765/feed/field.xml`. Physical-phone listening and long-term vendor scheduling remain unverified.
+[Open an issue](https://github.com/ka2le/Buds/issues) with your Android version, what you expected and the steps to reproduce it. Include a feed URL when it helps, after removing any private access tokens.

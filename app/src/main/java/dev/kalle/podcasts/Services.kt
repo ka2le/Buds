@@ -12,11 +12,13 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import kotlinx.coroutines.*
@@ -36,14 +38,20 @@ class PlaybackService : MediaSessionService() {
     private var completed: String? = null
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this).build().apply {
+        // Headset, notification and lock-screen skips match the app's −15 / +30 buttons.
+        player = ExoPlayer.Builder(this).setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(30_000).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
             repeatMode = Player.REPEAT_MODE_OFF
         }
         val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(activity).build()
+        // Notification and lock screen show −15 / +30 beside Play; headset next/previous skip the same amounts.
+        val buttons = listOf(
+            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back 15 seconds").setSlots(CommandButton.SLOT_BACK).build(),
+            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Forward 30 seconds").setSlots(CommandButton.SLOT_FORWARD).build(),
+        )
+        session = MediaSession.Builder(this, SkippingPlayer(player)).setSessionActivity(activity).setMediaButtonPreferences(buttons).build()
         repo.beforeRemoveSource = { id -> withContext(Dispatchers.Main) { if (player.currentMediaItem?.mediaId == id) { player.pause(); player.clearMediaItems() } } }
         repo.onPreferencesChanged = { applySpeed() }
         repo.library.value.episode(repo.library.value.selectedEpisode)?.let { episode ->
@@ -59,7 +67,21 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_ENDED) {
                     val id = player.currentMediaItem?.mediaId ?: return
                     if (id != completed) {
-                        completed = id; player.pause(); saveProgress()
+                        completed = id
+                        // Only real listening continues: a paused seek to the end just stops, as before.
+                        val listening = player.playWhenReady
+                        saveProgress()
+                        val library = repo.library.value
+                        // Resolve the podcast's sorted downloads before considering its ranked group.
+                        val next = if (listening && library.preferences.playNext) library.nextDownloaded(id) else null
+                        if (next != null) {
+                            // Switch before marking played: the old file is then no longer the source when
+                            // delete-finished removes it, and playback never leaves the foreground service.
+                            val start = if (next.duration != null && next.position >= next.duration) 0 else next.position
+                            player.setMediaItem(repo.mediaItem(next), start)
+                            player.prepare(); player.play()
+                            repo.scope.launch { repo.select(next.id) }
+                        } else player.pause()
                         serviceScope.launch { withContext(Dispatchers.IO) { repo.markPlayed(id, true) } }
                     }
                 }
@@ -82,6 +104,17 @@ class PlaybackService : MediaSessionService() {
     }
 }
 
+/** One episode at a time, so "next" and "previous" (headset, car, watch) mean skip forward and back. */
+private class SkippingPlayer(player: Player) : ForwardingPlayer(player) {
+    private val skips = intArrayOf(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+    override fun seekToNext() = seekForward()
+    override fun seekToNextMediaItem() = seekForward()
+    override fun seekToPrevious() = seekBack()
+    override fun seekToPreviousMediaItem() = seekBack()
+    override fun isCommandAvailable(command: Int) = command in skips || super.isCommandAvailable(command)
+    override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon().addAll(*skips).build()
+}
+
 class AudioDownloadService : Service() {
     private val channel = "podcast-downloads"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -97,7 +130,7 @@ class AudioDownloadService : Service() {
     }
     private fun notification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_podcasts).setContentTitle("Podcasts").setContentText(text).setOngoing(true).setContentIntent(open).setProgress(0, 0, true).build()
+        return NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_podcasts).setContentTitle(getString(R.string.app_name)).setContentText(text).setOngoing(true).setContentIntent(open).setProgress(0, 0, true).build()
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra("episode")

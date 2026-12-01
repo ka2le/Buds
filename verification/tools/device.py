@@ -23,7 +23,9 @@ def adb(*args, binary=False):
 
 
 def tree():
-    adb("shell", "uiautomator", "dump", "/sdcard/podcast-check.xml")
+    result = adb("shell", "uiautomator", "dump", "/sdcard/podcast-check.xml")
+    if "dumped to" not in result:
+        raise RuntimeError(f"Could not capture a fresh UI hierarchy: {result.strip()}")
     raw = adb("shell", "cat", "/sdcard/podcast-check.xml")
     return ET.fromstring(raw[raw.index("<?xml"):])
 

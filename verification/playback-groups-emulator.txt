@@ -1,0 +1,19 @@
+Tapped General settings
+Tapped Close settings
+Tapped General settings
+Tapped General settings
+Tapped Playback groups
+Tapped Queue Gamma
+Tapped Remove from group
+Tapped Queue Gamma
+Tapped Group with another podcast
+Tapped Queue Alpha
+Tapped Close settings
+PASS: overlay toggle/outside dismiss; drag group/order; separate/regroup; persistence
+Traceback (most recent call last):
+  File "E:\Codex\Podcast app\verification\tools\playback_groups_check.py", line 138, in <module>
+    d.tap('Queue Alpha, 2 unplayed')
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Codex\Podcast app\verification\tools\device.py", line 43, in tap
+    raise RuntimeError(f"Visible enabled item not found: {label!r}")
+RuntimeError: Visible enabled item not found: 'Queue Alpha, 2 unplayed'

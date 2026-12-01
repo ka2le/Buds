@@ -1,5 +1,13 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-<path android:fillColor="#191B1E" android:pathData="M0,0h48v48h-48z"/>
-<path android:strokeColor="#F0A15A" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="@android:color/transparent" android:pathData="M10,27v-5a14,14 0,0 1,28 0v5M10,26v8h6v-11h-6M38,26v8h-6v-11h6"/>
-<path android:fillColor="#B6D7F1" android:pathData="M21,19L30,25L21,31z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon: the launcher's two talking beans (C5) as a white silhouette, waves thickened to survive 24dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="116" android:translateY="214" android:rotation="-80" android:scaleX="1.24" android:scaleY="1.24">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M-98,6 C-100,-42 -56,-66 0,-64 C58,-62 100,-40 98,4 C96,44 66,64 36,60 C18,58 10,44 0,44 C-10,44 -18,58 -36,60 C-66,64 -96,46 -98,6 Z" />
+    </group>
+    <group android:translateX="396" android:translateY="298" android:rotation="80" android:scaleX="1.24" android:scaleY="1.24">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M-98,6 C-100,-42 -56,-66 0,-64 C58,-62 100,-40 98,4 C96,44 66,64 36,60 C18,58 10,44 0,44 C-10,44 -18,58 -36,60 C-66,64 -96,46 -98,6 Z" />
+    </group>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="20" android:strokeLineCap="round" android:pathData="M210.8,202.9 A30,30 0 0 1 210.8,236.4 M236.4,186.3 A58,58 0 0 1 236.4,252.9 M301.2,332.4 A30,30 0 0 1 301.2,298.9 M275.6,348.9 A58,58 0 0 1 275.6,282.3" />
 </vector>

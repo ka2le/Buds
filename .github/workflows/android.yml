@@ -1,0 +1,41 @@
+name: Android build
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 36
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Create a CI-only development key
+        run: |
+          mkdir -p .signing
+          keytool -genkeypair -keystore .signing/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Buds CI'
+      - name: Test, lint and build
+        run: bash ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+      - name: Save test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-release.html
+
+# Distributed APKs are built with the maintainer's persistent signing key and
+# attached to GitHub Releases. CI uses its own disposable development key.

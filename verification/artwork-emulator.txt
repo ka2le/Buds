@@ -1,0 +1,14 @@
+Tapped Downloaded
+Tapped Downloaded
+PASS: whole header collapses/expands; saved state survives process restart
+Tapped Downloaded
+Tapped Downloaded
+PASS: same header interaction at 360dp with 1.3 font scale
+Tapped Download Slow download episode
+Tapped Back
+Tapped Back
+PASS: three covers remain rendered through audio transfer and feed/home navigation; no artwork refetch
+PASS: successful RSS refresh omitting artwork retains every saved cover URL
+PASS: unrelated cached covers render while a different image server is stalled
+PASS: cache pressure evicts disposable files while retaining subscription covers
+PASS: cold offline restart renders every cover directly from durable disk cache

@@ -1,0 +1,13 @@
+PASS: drag to both ends and tap track to middle
+Tapped Select all episodes
+Tapped Select all episodes
+Tapped Deselect all episodes
+PASS: unchecked/partial/checked header and select/deselect all
+Tapped Episode options The Long Signal: A conversation that takes the long way home 54
+Traceback (most recent call last):
+  File "E:\Codex\Podcast app\verification\tools\scrollbar_check.py", line 74, in <module>
+    d.tap("Select all above")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "E:\Codex\Podcast app\verification\tools\device.py", line 43, in tap
+    raise RuntimeError(f"Visible enabled item not found: {label!r}")
+RuntimeError: Visible enabled item not found: 'Select all above'

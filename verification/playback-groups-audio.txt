@@ -1,0 +1,9 @@
+Tapped Queue Alpha
+Tapped Play Queue episode a1
+PASS: service drains own podcast, follows group priorities and per-podcast sort, stops before isolated podcast
+Tapped Queue Solo
+Tapped Play Queue episode d1
+PASS: ungrouped completion does not start another podcast
+Tapped Queue Alpha
+Tapped Play Queue episode a1
+PASS: disabling continuation stops even with same-podcast downloads available

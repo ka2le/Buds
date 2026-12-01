@@ -1,0 +1,19 @@
+Tapped Episode options The Long Signal: A conversation that takes the long way home 54
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Mark as played
+Tapped Episode options The Long Signal: What we carry forward 55
+Tapped Mark played
+Tapped Select all episodes
+Tapped Deselect all episodes
+PASS: scrollbar at 51; absent at 50; select-all includes only 50 visible episodes
+Tapped Show played episodes
+Tapped Select all episodes
+Tapped Selected episode actions
+Tapped Mark as unplayed
+Tapped Hide played episodes
+Tapped Select all episodes
+Tapped Selected episode actions
+Tapped Deselect all episodes
+PASS: compact 360dp/130% text and bulk menu; fixture flags restored
+SCROLLBAR CHECK PASSED

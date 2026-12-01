@@ -1,0 +1,171 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+package dev.kalle.podcasts
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private data class PlaybackDrop(val target: String?, val placement: PlaybackPlacement)
+
+/** The spaces separate independent queues; a shared boundary shows podcasts that continue together. */
+@Composable fun PlaybackGroupsScreen(library: Library, repo: PodcastRepository, back: () -> Unit, close: () -> Unit) {
+    val blocks = library.playbackLayout()
+    val currentBlocks by rememberUpdatedState(blocks)
+    val scroll = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val rows = remember { mutableStateMapOf<String, Rect>() }
+    val gaps = remember { mutableStateMapOf<String, Rect>() }
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var position by remember { mutableStateOf(Offset.Zero) }
+    var drop by remember { mutableStateOf<PlaybackDrop?>(null) }
+    var joining by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    fun destination(): PlaybackDrop? {
+        rows.entries.firstOrNull { it.key != dragging && it.value.contains(position) }?.let { (id, rect) ->
+            val fraction = (position.y - rect.top) / rect.height
+            return PlaybackDrop(id, when { fraction < .22f -> PlaybackPlacement.BEFORE; fraction > .78f -> PlaybackPlacement.AFTER; else -> PlaybackPlacement.JOIN })
+        }
+        gaps.entries.firstOrNull { it.value.contains(position) }?.let { (id, _) ->
+            if (id == "end") return PlaybackDrop(null, PlaybackPlacement.OUTSIDE)
+            // The first member can itself be the dragged podcast. Target the remaining block,
+            // otherwise the model correctly treats dropping on oneself as no change.
+            val target = currentBlocks.firstOrNull { it.first() == id }?.firstOrNull { it != dragging }
+            return target?.let { PlaybackDrop(it, PlaybackPlacement.OUTSIDE) }
+        }
+        return null
+    }
+    fun move(id: String, target: String?, placement: PlaybackPlacement) { repo.scope.launch { repo.movePlayback(id, target, placement) } }
+    LaunchedEffect(dragging) {
+        if (dragging != null) while (true) {
+            val edge = with(density) { 64.dp.toPx() }
+            val delta = when { position.y < viewport.top + edge -> -12f; position.y > viewport.bottom - edge -> 12f; else -> 0f }
+            if (delta != 0f) scroll.scroll { scrollBy(with(density) { delta.dp.toPx() }) }
+            drop = destination()
+            delay(24)
+        }
+    }
+    BackHandler(joining != null) { joining = null }
+    Column(Modifier.fillMaxSize()) {
+        TopBar {
+            // Return to the containing settings; the settings toggle itself always dismisses.
+            TextButton(back, shape = PodSmall, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Settings", color = Orange) }
+            Text("Playback groups", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tool(Mark.Settings, "Close settings", onClick = close)
+        }
+        if (joining != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Group with ${library.podcast(joining.orEmpty())?.title}", Modifier.weight(1f).padding(vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+            TextButton({ joining = null }, shape = PodSmall) { Text("Cancel", color = Orange) }
+        } else if (library.podcasts.size > 1) {
+            TextButton({ showHelp = !showHelp }, Modifier.padding(start = 6.dp), shape = PodSmall) { Text(if (showHelp) "Hide grouping help" else "How to group", color = Muted, fontSize = 14.sp) }
+            if (showHelp) Text("Hold and drag onto a podcast to group. Drop near its top or bottom to set priority, or into a gap to separate. After the current podcast finishes, the group plays from the top.",
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { viewport = it.boundsInRoot() }) {
+            LazyColumn(state = scroll, userScrollEnabled = dragging == null, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                detectDragGesturesAfterLongPress(onDragStart = { local ->
+                    position = local + viewport.topLeft
+                    dragging = rows.entries.firstOrNull { it.value.contains(position) }?.key
+                    if (dragging != null) { joining = null; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                }, onDrag = { change, amount ->
+                    if (dragging != null) { change.consume(); position += amount; drop = destination() }
+                }, onDragCancel = { dragging = null; drop = null }, onDragEnd = {
+                    val id = dragging; val destination = drop
+                    dragging = null; drop = null
+                    if (id != null && destination != null) move(id, destination.target, destination.placement)
+                })
+            }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
+                if (blocks.isEmpty()) item { Text("Subscribed podcasts will appear here.", Modifier.padding(16.dp), color = Muted) }
+                blocks.forEach { block ->
+                    item("gap:${block.first()}") {
+                        val key = block.first()
+                        DisposableEffect(key) { onDispose { gaps.remove(key) } }
+                        Box(Modifier.fillMaxWidth().height(28.dp).onGloballyPositioned { gaps[key] = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+                            val target = block.firstOrNull { it != dragging }
+                            if (target != null && drop == PlaybackDrop(target, PlaybackPlacement.OUTSIDE)) HorizontalDivider(color = Orange, thickness = 2.dp)
+                        }
+                    }
+                    item("block:${block.joinToString()}") {
+                        Column(Modifier.fillMaxWidth().then(if (block.size > 1) Modifier.background(Raised, PodMedium).border(1.dp, Hairline, PodMedium) else Modifier)) {
+                            block.forEachIndexed { index, id ->
+                                val podcast = library.podcast(id) ?: return@forEachIndexed
+                                DisposableEffect(id) { onDispose { rows.remove(id) } }
+                                var menu by remember { mutableStateOf(false) }
+                                val rowDrop = drop?.takeIf { it.target == id }
+                                val actions = buildList {
+                                    val previous = if (index > 0) block[index - 1] else if (block.size == 1) blocks.getOrNull(blocks.indexOf(block) - 1)?.first() else null
+                                    val next = if (index < block.lastIndex) block[index + 1] else if (block.size == 1) blocks.getOrNull(blocks.indexOf(block) + 1)?.first() else null
+                                    if (previous != null) add(CustomAccessibilityAction("Move earlier") { move(id, previous, if (index > 0) PlaybackPlacement.BEFORE else PlaybackPlacement.OUTSIDE); true })
+                                    if (next != null) add(CustomAccessibilityAction("Move later") { move(id, next, if (index < block.lastIndex) PlaybackPlacement.AFTER else PlaybackPlacement.OUTSIDE_AFTER); true })
+                                    if (block.size > 1) add(CustomAccessibilityAction("Remove from group") { move(id, block.firstOrNull { it != id }, PlaybackPlacement.OUTSIDE); true })
+                                    if (library.podcasts.size > 1) add(CustomAccessibilityAction("Group with another podcast") { joining = id; true })
+                                }
+                                Box(Modifier.fillMaxWidth().onGloballyPositioned { rows[id] = it.boundsInRoot() }
+                                    .alpha(if (dragging == id) .25f else 1f)
+                                    .then(if (rowDrop?.placement == PlaybackPlacement.JOIN) Modifier.border(2.dp, Orange, PodSmall) else Modifier)) {
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).semantics(mergeDescendants = true) {
+                                        contentDescription = podcast.title
+                                        stateDescription = if (block.size > 1) "Priority ${index + 1} of ${block.size} in group" else "Ungrouped"
+                                        selected = joining == id
+                                        customActions = actions
+                                    }.then(if (joining == id) Modifier.background(Orange.copy(alpha = .12f), PodSmall) else Modifier)
+                                        .clickable(enabled = actions.isNotEmpty() || joining != null, role = Role.Button, onClickLabel = if (joining != null) "Group podcasts" else "Podcast order actions") {
+                                        val source = joining
+                                        if (source != null) { if (source != id) move(source, id, PlaybackPlacement.JOIN); joining = null } else menu = true
+                                    }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Artwork(podcast.artwork, podcast.title, Modifier.size(48.dp), PodSmall)
+                                        Text(podcast.title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (rowDrop?.placement == PlaybackPlacement.BEFORE) HorizontalDivider(Modifier.align(Alignment.TopCenter), color = Orange, thickness = 2.dp)
+                                    if (rowDrop?.placement == PlaybackPlacement.AFTER) HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Orange, thickness = 2.dp)
+                                    if (actions.isNotEmpty()) DropdownMenu(menu, { menu = false }) { actions.forEach { action -> MenuItem(action.label) { menu = false; action.action() } } }
+                                }
+                                if (index < block.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp, end = 12.dp), color = Hairline)
+                            }
+                        }
+                    }
+                }
+                if (blocks.isNotEmpty()) item("end") {
+                    DisposableEffect(Unit) { onDispose { gaps.remove("end") } }
+                    Box(Modifier.fillMaxWidth().height(64.dp).onGloballyPositioned { gaps["end"] = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+                        if (dragging != null) Text("Drop here to keep separate", color = if (drop?.target == null) Orange else Muted, fontSize = 14.sp)
+                    }
+                }
+            }
+            val podcast = library.podcast(dragging.orEmpty())
+            if (podcast != null) Row(Modifier.offset { IntOffset(12.dp.roundToPx(), (position.y - viewport.top - with(density) { 34.dp.toPx() }).toInt()) }
+                .fillMaxWidth().padding(end = 24.dp).clearAndSetSemantics {}.graphicsLayer { scaleX = 1.02f; scaleY = 1.02f }.shadow(14.dp, PodMedium).background(Raised, PodMedium).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(podcast.artwork, podcast.title, Modifier.size(44.dp), PodSmall)
+                Text(podcast.title, Modifier.padding(start = 12.dp), fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}

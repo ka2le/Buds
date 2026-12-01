@@ -1,0 +1,20 @@
+Tapped Queue Alpha
+Tapped Episode options Queue episode a1
+Tapped Select episode
+Tapped Podcast settings
+Tapped Close settings
+Tapped Podcast settings
+PASS: settings toggle and Back preserve underlying episode selection
+Tapped Episode settings
+Tapped Podcast settings
+Tapped Close settings
+Tapped Collapse player
+PASS: podcast settings retains full player and feed selection underneath
+Tapped Add podcast
+Tapped General settings
+Tapped Close settings
+Traceback (most recent call last):
+  File "E:\Codex\Podcast app\verification\tools\settings_overlay_check.py", line 52, in <module>
+    assert q.has('https://draft.example/rss')
+           ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

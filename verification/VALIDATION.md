@@ -35,3 +35,20 @@ The requested [second UI pass](second-pass/REVIEW.md) tightened episode actions 
 Long-term battery/vendor scheduling and locked physical-phone listening remain unverified. Android may defer scheduled refresh. No continuous autoplay is implemented: completion stops cleanly. This is an installable personal development build, not a store publication.
 
 Implementation, independent cleanup, parent behavior checks and optimized-APK smoke checks are complete. The temporary fixture server and adb reverse are stopped after verification; they are not needed to use the app with public RSS feeds. Emulator playback was left paused. No personal phone or unrelated app was changed.
+
+## Playback groups and partial settings overlays (30 November 2026)
+
+The [playback-groups validation](playback-groups/VALIDATION.md) supersedes the earlier mixed-download continuation rule. It records sorted within-podcast playback, ranked unnamed groups, isolated stopping, partial settings overlays, independent alignment/cleanup, actual service completion and retained-context checks, 18 passing JVM tests and the final optimized APK. Emulator debug cold-start ANRs and physical-device limits are recorded there. The final release smoke check passed after restoring the original emulator library.
+
+## Buds 1.0.0 GitHub release (1 December 2026)
+
+The public project is now named Buds. The launcher label, download notification title, feed user agent and Gradle project name use Buds; the package remains `dev.kalle.podcasts`. Version 1.0.0 increments versionCode to 2. Existing application work (artwork cache, bulk selection, scrollbar and playback groups) is included in this source publication.
+
+- `build.ps1` passed: 18 JVM contract tests, zero failures/errors; debug and optimized release assemblies passed.
+- APK metadata checked with aapt: Buds, version 1.0.0/code 2, minimum API 28, target API 36.
+- apksigner verified the new APK and the prior `dist/Podcasts.apk`. Their certificate SHA-256 digests match: `8a5506caab4957074462957e47f354e925ddb3496e0a9c46757015281c1dffa8`.
+- README screenshots are inspected existing emulator captures; this publication did not install on a phone or claim new playback/device verification. The existing interaction and emulator limits above remain applicable.
+- README/development guide local links resolve. Signing material, APKs, local SDK configuration and local ML research are excluded from Git. Credential-pattern scans found no matches in staged source or committed text history.
+- The release attachment is `Buds.apk`; its checksum is published as `SHA256SUMS.txt` in GitHub Releases. CI uses a disposable development signing key; published APKs retain the local maintainer key.
+
+Release APK SHA-256: `c16e0074e782b977422381740a2b529ba18ba91bd7c675e566a4ffbf71bb0480`.

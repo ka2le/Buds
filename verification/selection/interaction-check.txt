@@ -1,0 +1,61 @@
+Tapped Select A path through the pines
+Tapped A path through the pines
+Tapped Podcast settings
+Tapped Back
+PASS: inclusive above range, individual checkbox/text adjustment, settings continuity
+Tapped Selected episode actions
+Tapped Selected episode actions
+Tapped Download
+PASS: all four bulk choices, missing audio downloaded without playback
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Delete all selected
+Tapped Cancel
+Tapped Selected episode actions
+Tapped Delete all selected
+Tapped Delete downloads
+PASS: delete Cancel retains selection/files; confirm removes only audio
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Mark as played
+Tapped Show played episodes
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Mark as unplayed
+PASS: selected played/unplayed flags, unplayed reset, hidden played filtering
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Download
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Mark as played
+Tapped Cancel
+Tapped Selected episode actions
+Tapped Mark as played
+Tapped Mark played
+PASS: bulk played respects delete-finished and its destructive confirmation
+Tapped Episode options Where the river bends
+Tapped Select all below
+Tapped Podcast settings
+Tapped Newest first
+Tapped Back
+Tapped Clear selection
+Tapped Episode options Where the river bends
+Tapped Select all above
+PASS: below range and newest-first above range; selection survives reordering
+Tapped Selected episode actions
+Tapped Clear selection
+Tapped Podcast settings
+Tapped Oldest first
+Tapped Back
+Tapped Episode options Where the river bends
+Tapped Select all above
+Tapped Selected episode actions
+Tapped Mark as unplayed
+PASS: compact/larger-text workflow; every other podcast unchanged
+SELECTION CHECK PASSED

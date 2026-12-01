@@ -1,0 +1,4 @@
+Tapped Add podcast
+Tapped General settings
+Tapped Close settings
+PASS: opening/closing settings retains the entered RSS draft

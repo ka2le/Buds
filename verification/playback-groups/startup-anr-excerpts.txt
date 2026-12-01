@@ -1,0 +1,486 @@
+Process: dev.kalle.podcasts
+PID: 0
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 18:58:32.612+0100
+Flags: 0x28c83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: No
+Process-Runtime: 42395
+ErrorId: e736f060-999c-44c1-a14e-fb9081a35b46
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.01 avg300=0.00 total=1724186
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1404246
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=35.34 avg60=28.18 avg300=8.80 total=1711821912
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=2.90 avg60=2.76 avg300=0.80 total=64731667
+full avg10=1.02 avg60=0.65 avg300=0.18 total=31606320
+----- End output from /proc/pressure/io -----
+
+CPU usage from 4ms to 21360ms later (2026-11-30 18:58:32.668 to 2026-11-30 18:58:54.024):
+  108% 775/system_server: 0.3% user + 108% kernel / faults: 10155 minor 253 major
+  19% 565/surfaceflinger: 0.3% user + 18% ke
+"main" prio=5 tid=1 Runnable
+  | group="main" sCount=0 ucsCount=0 flags=0 obj=0x72cd0f58 self=0x782235603010
+  | sysTid=16458 nice=-10 cgrp=top-app sched=0/0 handle=0x78232f4af038
+  | state=R schedstat=( 16747130880 6279100390 1482 ) utm=464 stm=1210 core=1 HZ=100
+  | stack=0x7ffcbf9b6000-0x7ffcbf9b8000 stackSize=8188KB
+  | held mutexes= "mutator lock"(shared held)
+  at android.os.Message.obtain(Message.java:226)
+  at android.os.MessageQueue.postSyncBarrierLegacy(MessageQueue.java:1278)
+  - locked <@addr=0x2000dd8> (a android.os.MessageQueue)
+  at android.os.MessageQueue.postSyncBarrier(MessageQueue.java:1244)
+  at android.view.ViewRootImpl.postTraversalBarrier(ViewRootImpl.java:3356)
+  at android.view.ViewRootImpl.scheduleTraversals(ViewRootImpl.java:3329)
+  at android.view.ViewRootImpl.invalidate(ViewRootImpl.java:2867)
+  at android.view.ViewRootImpl.onDescendantInvalidated(ViewRootImpl.java:2860)
+  at android.view.ViewGroup.onDescendantInvalidated(ViewGroup.java:6230)
+  at android.view.ViewGroup.onDescendantInvalidated(ViewGroup.java:6230)
+  at android.view.ViewGroup.onDescendantInvalidated(ViewGroup.java:6230)
+  ... repeated 0 times
+  at android.view.ViewGroup.invalidateChild(ViewGroup.java:6248)
+  at android.view.View.invalidateInternal(View.java:21490)
+  at android.view.View.invalidate(View.java:21450)
+  at android.view.View.invalidate(View.java:21432)
+  at androidx.compose.ui.platform.GraphicsLayerOwnerLayer.invalidate(GraphicsLayerOwnerLayer.android.kt:282)
+  at androidx.compose.ui.node.NodeCoordinator$Companion$onCommitAffectingLayer$1.invoke(NodeCoordinator.kt:1480)
+  at androidx.compose.ui.node.NodeCoordinator$Companion$onCommitAffectingLayer$1.invoke(NodeCoordinator.kt:1479)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver$ObservedScopeMap.notifyInvalidatedScopes(SnapshotStateObserver.kt:1085)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.sendNotifications$lambda$5(SnapshotStateObserver.kt:90)
+  - locked <@addr=0x22f3ba0> (a java.lang.Object)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.$r8$lambda$ixPG648P5-VaQ02MYRr6d3rd0Xo(unavailable:0)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver$$ExternalSyntheticLambda0.invoke(D8$$SyntheticClass:0)
+  at androidx.compose.ui.platform.AndroidComposeView$snapshotObserver$1.invoke(AndroidComposeView.android.kt:614)
+  at androidx.compose.ui.platform.AndroidComposeView$snapshotObserver$1.invoke(AndroidComposeView.android.kt:612)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.sendNotifications(SnapshotStateObserver.kt:83)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.applyObserver$lambda$0(SnapshotStateObserver.kt:51)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.$r8$lambda$O21urw2Cx4LPNsPHLB96kXfU0Q8(unavailable:0)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+  at androidx.compose.runtime.snapshots.SnapshotKt.advanceGlobalSnapshot(Snapshot.kt:1980)
+  at androidx.compose.runtime.snapshots.SnapshotKt.advanceGlobalSnapshot(Snapshot.kt:1994)
+  at androidx.compose.runtime.snapshots.SnapshotKt.access$advanceGlobalSnapshot(Sna
+
+Process: dev.kalle.podcasts
+PID: 0
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 19:34:36.624+0100
+Flags: 0x28c83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: No
+Process-Runtime: 31541
+ErrorId: 1029f241-68d1-47a5-9521-6f5d54d07dc6
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1004646
+full avg10=0.00 avg60=0.00 avg300=0.00 total=753725
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=16.25 avg60=8.19 avg300=3.69 total=90046982
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=2.16 avg60=0.76 avg300=0.17 total=10392613
+full avg10=0.40 avg60=0.14 avg300=0.03 total=3561446
+----- End output from /proc/pressure/io -----
+
+CPU usage from 4ms to 18812ms later (2026-11-30 19:34:36.623 to 2026-11-30 19:34:55.431):
+  91% 782/system_server: 16% user + 75% kernel / faults: 7374 minor 456 major
+  53% 563/surfaceflinger: 2.6% user + 51% kernel / fa
+"main" prio=5 tid=1 Native
+  | group="main" sCount=1 ucsCount=0 flags=1 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=7874 nice=-10 cgrp=top-app sched=0/0 handle=0x7d34ed369038
+  | state=S schedstat=( 9200854653 1023561776 964 ) utm=316 stm=603 core=3 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes=
+  native: #00 pc 00059976  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+22) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #01 pc 000681d3  /apex/com.android.runtime/lib64/bionic/libc.so (__futex_wait_ex+115) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #02 pc 00068138  /apex/com.android.runtime/lib64/bionic/libc.so (pthread_cond_wait+56) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #03 pc 000a97da  /system/lib64/libc++.so (std::__1::__assoc_sub_state::copy+90) (BuildId: d4ff8487491f3b6f71a7c7e18b659112c9ee3670)
+  native: #04 pc 000a9b78  /system/lib64/libc++.so (std::__1::future<void>::get+24) (BuildId: d4ff8487491f3b6f71a7c7e18b659112c9ee3670)
+  native: #05 pc 00384501  /system/lib64/libhwui.so (android::uirenderer::renderthread::RenderProxy::setStopped+417) (BuildId: b61ca0d56819e23e75cb164617ac4f0f)
+  native: #06 pc 0022ccab  /apex/com.android.art/lib64/libart.so (art_quick_generic_jni_trampoline+219) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #07 pc 0048452f  [anon_shmem:dalvik-jit-code-cache] (offset 2000000) (android.graphics.HardwareRenderer.setStopped+159)
+  native: #08 pc 00212274  /apex/com.android.art/lib64/libart.so (art_quick_invoke_stub+756) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #09 pc 004763e1  /apex/com.android.art/lib64/libart.so (art::ArtMethod::Invoke+193) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #10 pc 0061c02c  /apex/com.android.art/lib64/libart.so (bool art::interpreter::DoCall<false>+2300) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #11 pc 00233a2b  /apex/com.android.art/lib64/libart.so (void art::interpreter::ExecuteSwitchImplCpp<false>+10523) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #12 pc 00210c55  /apex/com.android.art/lib64/libart.so (ExecuteSwitchImplAsm+5) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #13 pc 0031d024  /system/framework/framework.jar (offset 1b56000) (android.view.ViewRootImpl.performDraw)
+  native: #14 pc 00613361  /apex/com.android.art/lib64/libart.so (art::interpreter::Execute +513) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #15 pc 00a09149  /apex/com.android.art/lib64/libart.so (artQuickToInterpreterBridge+777) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #16 pc 0022ce3c  /apex/com.android.art/lib64/libart.so (art_quick_to_interpreter_bridge+140) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #17 pc 00209889  /apex/com.android.art/lib64/libart.so (nterp_helper+3837) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #18 pc 00326bb8  /system/framework/framework.jar (offset 1b56000) (android.view.ViewRootImpl.performTraversals+6768)
+  native: #19 pc 00209824  /apex/com.android.art/lib64/libart.so (nterp_helper+3736) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #20 pc 00321f7c  /system/framework/framework.jar (offset 1b56000
+
+Process: dev.kalle.podcasts
+PID: 10644
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 20:14:34.934+0100
+Flags: 0x28e83e44
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: Yes
+Process-Runtime: 1845782
+Activity: dev.kalle.podcasts/.MainActivity
+ErrorId: ab25b606-7340-483d-b806-6376e7945b08
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1040071
+full avg10=0.00 avg60=0.00 avg300=0.00 total=758932
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=31.90 avg60=14.25 avg300=6.09 total=179906259
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=6.04 avg60=1.67 avg300=0.37 total=16250076
+full avg10=1.34 avg60=0.38 avg300=0.08 total=6180001
+----- End output from /proc/pressure/io -----
+
+CPU usage from 14ms to 23678ms later (2026-11-30 20:14:36.895 to 2026-11-30 20:15:00.559):
+  95% 782/system_server: 9.3% user + 86% kernel / faults: 11517 minor 41 major
+"main" prio=5 tid=1 Native
+  | group="main" sCount=1 ucsCount=0 flags=1 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=10644 nice=-10 cgrp=top-app sched=0/0 handle=0x7d34ed369038
+  | state=S schedstat=( 5437608829 2823650210 8104 ) utm=137 stm=405 core=2 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes=
+  native: #00 pc 00059976  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+22) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #01 pc 0048211f  /apex/com.android.art/lib64/libart.so (art::ConditionVariable::WaitHoldingLocks+111) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #02 pc 00a07966  /apex/com.android.art/lib64/libart.so (artJniMethodEnd+502) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #03 pc 00211247  /apex/com.android.art/lib64/libart.so (art_jni_method_end+23) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  at android.os.BinderProxy.transactNative(Native method)
+  at android.os.BinderProxy.transact(BinderProxy.java:626)
+  at android.app.IActivityManager$Stub$Proxy.publishService(IActivityManager.java:6838)
+  at android.app.ActivityThread.handleBindService(ActivityThread.java:5674)
+  at android.app.ActivityThread.-$$Nest$mhandleBindService(unavailable:0)
+  at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2825)
+  at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+  at android.os.Handler.dispatchMessage(Handler.java:125)
+  at android.os.Looper.loopOnce(Looper.java:296)
+  at android.os.Looper.loop(Looper.java:397)
+  at android.app.ActivityThread.main(ActivityThread.java:9523)
+  at java.lang.reflect.Method.invoke(Native method)
+  at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:575)
+  at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:939)
+DumpLatencyMs: 7.6063
+
+"ReferenceQueueDaemon" daemon prio=5 tid=6 Waiting
+  | group="system" sCount=1 ucsCount=0 flags=1 obj=0x20001f8 self=0x7d333fa07f50
+  | sysTid=10655 nice=4 cgrp=top-app sched=0/0 handle=0x7d31eb6200c0
+  | state=S schedstat=( 131265250 136332016 88 ) utm=4 stm=8 core=1 HZ=100
+  | stack=0x7d31eb51d000-0x7d31eb51f000 stackSize=1036KB
+  | held mutexes=
+  at java.lang.Object.wait(Native method)
+  - waiting on <0x03fdd313> (a java.lang.Class<java.lang.ref.ReferenceQueue>)
+  at java.lang.Object.wait(Object.java:405)
+  at java.lang.Object.wait(Object.java:543)
+  at java.lang.Daemons$ReferenceQueueDaemon.runInternal(Daemons.java:262)
+  - locked <0x03fdd313> (a java.lang.Class<java.lang.ref.ReferenceQueue>)
+  at java.lang.Daemons$Daemon.run(Daemons.java:135)
+  at java.lang.Thread.run(Thread.java:1572)
+DumpLatencyMs: 159.691
+
+"FinalizerDaemon" daemon prio=5 tid=7 Waiting
+  | group="system" sCount=1 ucsCount=0 flags=1 obj=0x2000298 self=0x7d333fa25820
+  | sysTid=10656 nice=4 cgrp=top-app sched=0/0 handle=0x7d31eb5100c0
+  | state=S schedstat=( 8969248 29302704 34 ) utm=0 stm=0 core=5 HZ=100
+  | stack=0x7d31eb40d000-0x7d31eb40f000 stackSize=1036KB
+  | held mutexes=
+  at java.lang.Object.wait(Native method)
+  - waiting on <0x0d14d950> (a java.lang.Object)
+  at java.lang.Object.wait(Object.java:405)
+  at java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:207)
+  - lock
+
+Process: dev.kalle.podcasts
+PID: 22133
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 22:20:58.060+0100
+Flags: 0x28e83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: Yes
+Process-Runtime: 21835
+ErrorId: b1ba8502-de36-43d5-b7fb-d43cdd1b3347
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1079682
+full avg10=0.00 avg60=0.00 avg300=0.00 total=763040
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=19.34 avg60=11.30 avg300=7.37 total=408068372
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=3.14 avg60=1.39 avg300=0.64 total=27197528
+full avg10=0.97 avg60=0.41 avg300=0.32 total=11430309
+----- End output from /proc/pressure/io -----
+
+CPU usage from 2ms to 9612ms later (2026-11-30 22:20:58.061 to 2026-11-30 22:21:07.670):
+  93% 782/system_server: 1.7% user + 91% kernel / faults: 5175 minor 44 major
+  57% 22133/dev.kalle.podcasts: 16% user + 40%
+"main" prio=5 tid=1 Runnable
+  | group="main" sCount=0 ucsCount=0 flags=0 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=22133 nice=-10 cgrp=top-app sched=0/0 handle=0x7d34ed369038
+  | state=R schedstat=( 8837656550 1187335626 660 ) utm=138 stm=745 core=3 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes= "mutator lock"(shared held)
+  at androidx.compose.material3.ProgressIndicatorKt.<clinit>(ProgressIndicator.kt:1035)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults$Indicator$1$1.invoke(PullToRefresh.kt:530)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults$Indicator$1$1.invoke(PullToRefresh.kt:528)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:130)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:51)
+  at androidx.compose.animation.CrossfadeKt$Crossfade$5$1.invoke(Crossfade.kt:130)
+  at androidx.compose.animation.CrossfadeKt$Crossfade$5$1.invoke(Crossfade.kt:125)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:121)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:51)
+  at androidx.compose.animation.CrossfadeKt.Crossfade(Crossfade.kt:136)
+  at androidx.compose.animation.CrossfadeKt.Crossfade(Crossfade.kt:58)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults$Indicator$1.invoke(PullToRefresh.kt:525)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults$Indicator$1.invoke(PullToRefresh.kt:523)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:130)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:51)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.IndicatorBox-1CPYgEU(PullToRefresh.kt:774)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator-2poqoh4(PullToRefresh.kt:517)
+  at dev.kalle.podcasts.UiKt.Refreshing$lambda$0(Ui.kt:285)
+  at dev.kalle.podcasts.UiKt.$r8$lambda$UroEh4p-0SKAu2ixhR3BpufB9RE(unavailable:0)
+  at dev.kalle.podcasts.UiKt$$ExternalSyntheticLambda46.invoke(D8$$SyntheticClass:0)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:130)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:51)
+  at androidx.compose.material3.pulltorefresh.PullToRefreshKt.PullToRefreshBox(PullToRefresh.kt:140)
+  at dev.kalle.podcasts.UiKt.Refreshing(Ui.kt:284)
+  at dev.kalle.podcasts.UiKt.HomeScreen(Ui.kt:347)
+  at dev.kalle.podcasts.UiKt.PodcastsApp$lambda$32$0$0$2$0(Ui.kt:213)
+  at dev.kalle.podcasts.UiKt.$r8$lambda$uRB2RUg4TdH7K0to7544v1_EZIE(unavailable:0)
+  at dev.kalle.podcasts.UiKt$$ExternalSyntheticLambda22.invoke(D8$$SyntheticClass:0)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl.invoke(ComposableLambda.kt:121)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl$invoke$1.invoke(ComposableLambda.kt:122)
+  at androidx.compose.runtime.internal.ComposableLambdaImpl$invoke$1.invoke(ComposableLambda.kt:122)
+  at androidx.compose.runtime.RecomposeScopeImpl.compose(RecomposeScopeImpl.kt:196)
+
+
+Process: dev.kalle.podcasts
+PID: 22636
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 22:22:40.793+0100
+Flags: 0x28e83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: Yes
+Process-Runtime: 36873
+ErrorId: 1e9c1367-466a-4585-b259-e082dbb625cc
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1100587
+full avg10=0.00 avg60=0.00 avg300=0.00 total=772172
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=41.01 avg60=31.59 avg300=14.35 total=438706248
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=10.15 avg60=7.30 avg300=2.52 total=34406368
+full avg10=4.28 avg60=2.75 avg300=1.01 total=14425886
+----- End output from /proc/pressure/io -----
+
+CPU usage from 1ms to 19860ms later (2026-11-30 22:22:40.810 to 2026-11-30 22:23:00.669):
+  96% 782/system_server: 4.9% user + 91% kernel / faults: 7137 minor 26 major
+  80% 22636/dev.kalle.podcasts: 14% user + 
+"main" prio=5 tid=1 Runnable
+  | group="main" sCount=0 ucsCount=0 flags=0 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=22636 nice=-10 cgrp=top-app sched=0/0 handle=0x7d34ed369038
+  | state=R schedstat=( 13797669326 3770738067 1064 ) utm=119 stm=1260 core=3 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes= "mutator lock"(shared held)
+  at androidx.compose.runtime.snapshots.StateRecord.getSnapshotId$runtime(Snapshot.kt:1248)
+  at androidx.compose.runtime.snapshots.SnapshotKt.valid(Snapshot.kt:2044)
+  at androidx.compose.runtime.snapshots.SnapshotKt.readable(Snapshot.kt:2052)
+  at androidx.compose.runtime.snapshots.SnapshotKt.readable(Snapshot.kt:2073)
+  at androidx.compose.runtime.SnapshotMutableStateImpl.getValue(SnapshotState.kt:142)
+  at androidx.compose.ui.text.platform.AndroidParagraphIntrinsics.<init>(AndroidParagraphIntrinsics.android.kt:77)
+  at androidx.compose.ui.text.platform.AndroidParagraphIntrinsics_androidKt.ActualParagraphIntrinsics(AndroidParagraphIntrinsics.android.kt:182)
+  at androidx.compose.ui.text.ParagraphIntrinsicsKt.ParagraphIntrinsics(ParagraphIntrinsics.kt:126)
+  at androidx.compose.foundation.text.modifiers.ParagraphLayoutCache.setLayoutDirection(ParagraphLayoutCache.kt:275)
+  at androidx.compose.foundation.text.modifiers.ParagraphLayoutCache.layoutText-K40F9xA$foundation_release(ParagraphLayoutCache.kt:297)
+  at androidx.compose.foundation.text.modifiers.ParagraphLayoutCache.layoutWithConstraints-K40F9xA(ParagraphLayoutCache.kt:186)
+  at androidx.compose.foundation.text.modifiers.TextStringSimpleNode.measure-3p2s80s(TextStringSimpleNode.kt:357)
+  at androidx.compose.ui.node.LayoutModifierNodeCoordinator.measure-BRTryo0(LayoutModifierNodeCoordinator.kt:190)
+  at androidx.compose.ui.node.MeasurePassDelegate$performMeasureBlock$1.invoke(MeasurePassDelegate.kt:173)
+  at androidx.compose.ui.node.MeasurePassDelegate$performMeasureBlock$1.invoke(MeasurePassDelegate.kt:172)
+  at androidx.compose.runtime.snapshots.Snapshot$Companion.observe(Snapshot.kt:502)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver$ObservedScopeMap.observe(SnapshotStateObserver.kt:464)
+  at androidx.compose.runtime.snapshots.SnapshotStateObserver.observeReads(SnapshotStateObserver.kt:248)
+  at androidx.compose.ui.node.OwnerSnapshotObserver.observeReads$ui_release(OwnerSnapshotObserver.kt:124)
+  at androidx.compose.ui.node.OwnerSnapshotObserver.observeMeasureSnapshotReads$ui_release(OwnerSnapshotObserver.kt:107)
+  at androidx.compose.ui.node.MeasurePassDelegate.performMeasure-BRTryo0$ui_release(MeasurePassDelegate.kt:426)
+  at androidx.compose.ui.node.MeasurePassDelegate.remeasure-BRTryo0(MeasurePassDelegate.kt:477)
+  at androidx.compose.ui.node.MeasurePassDelegate.measure-BRTryo0(MeasurePassDelegate.kt:454)
+  at androidx.compose.foundation.layout.BoxMeasurePolicy.measure-3p2s80s(Box.kt:145)
+  at androidx.compose.ui.node.InnerNodeCoordinator.measure-BRTryo0(InnerNodeCoordinator.kt:128)
+  at androidx.compose.foundation.layout.PaddingNode.measure-3p2s80s(Padding.kt:406)
+  at androidx.compose.ui.node.LayoutModifierNodeCoordinator.measure-BRTryo0(LayoutModifierNodeCoordinator.kt:190)
+  at androidx.compose.ui.n
+
+Process: dev.kalle.podcasts
+PID: 0
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 22:24:15.598+0100
+Flags: 0x28e83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: No
+Process-Runtime: 30238
+ErrorId: ebc260f3-9a5e-4c28-9751-fc5bc1fcc12e
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1100587
+full avg10=0.00 avg60=0.00 avg300=0.00 total=772172
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=27.28 avg60=18.75 avg300=14.03 total=451497320
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=4.55 avg60=3.15 avg300=2.42 total=36755392
+full avg10=2.57 avg60=1.49 avg300=1.08 total=15955426
+----- End output from /proc/pressure/io -----
+
+CPU usage from 6ms to 16319ms later (2026-11-30 22:24:15.734 to 2026-11-30 22:24:32.047):
+  103% 782/system_server: 0% user + 103% kernel / faults: 13446 minor 15 major
+  50% 1378/com.google.android.apps.nexuslauncher
+"main" prio=5 tid=1 Native
+  | group="main" sCount=1 ucsCount=0 flags=1 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=22898 nice=-10 cgrp=top-app sched=0/0 handle=0x7d34ed369038
+  | state=S schedstat=( 11122793012 2451280714 1172 ) utm=156 stm=956 core=1 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes=
+  native: #00 pc 00059976  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+22) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #01 pc 000681d3  /apex/com.android.runtime/lib64/bionic/libc.so (__futex_wait_ex+115) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #02 pc 00068138  /apex/com.android.runtime/lib64/bionic/libc.so (pthread_cond_wait+56) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #03 pc 000a97da  /system/lib64/libc++.so (std::__1::__assoc_sub_state::copy+90) (BuildId: d4ff8487491f3b6f71a7c7e18b659112c9ee3670)
+  native: #04 pc 000a9b78  /system/lib64/libc++.so (std::__1::future<void>::get+24) (BuildId: d4ff8487491f3b6f71a7c7e18b659112c9ee3670)
+  native: #05 pc 00384501  /system/lib64/libhwui.so (android::uirenderer::renderthread::RenderProxy::setStopped+417) (BuildId: b61ca0d56819e23e75cb164617ac4f0f)
+  native: #06 pc 0022ccab  /apex/com.android.art/lib64/libart.so (art_quick_generic_jni_trampoline+219) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #07 pc 003dbc3f  [anon_shmem:dalvik-jit-code-cache] (offset 2000000) (android.graphics.HardwareRenderer.setStopped+159)
+  native: #08 pc 00212274  /apex/com.android.art/lib64/libart.so (art_quick_invoke_stub+756) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #09 pc 004763e1  /apex/com.android.art/lib64/libart.so (art::ArtMethod::Invoke+193) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #10 pc 0061c02c  /apex/com.android.art/lib64/libart.so (bool art::interpreter::DoCall<false>+2300) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #11 pc 00233a2b  /apex/com.android.art/lib64/libart.so (void art::interpreter::ExecuteSwitchImplCpp<false>+10523) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #12 pc 00210c55  /apex/com.android.art/lib64/libart.so (ExecuteSwitchImplAsm+5) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #13 pc 0031d024  /system/framework/framework.jar (offset 1b56000) (android.view.ViewRootImpl.performDraw)
+  native: #14 pc 00613361  /apex/com.android.art/lib64/libart.so (art::interpreter::Execute +513) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #15 pc 00a09149  /apex/com.android.art/lib64/libart.so (artQuickToInterpreterBridge+777) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #16 pc 0022ce3c  /apex/com.android.art/lib64/libart.so (art_quick_to_interpreter_bridge+140) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #17 pc 00209889  /apex/com.android.art/lib64/libart.so (nterp_helper+3837) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #18 pc 00326bb8  /system/framework/framework.jar (offset 1b56000) (android.view.ViewRootImpl.performTraversals+6768)
+  native: #19 pc 00209824  /apex/com.android.art/lib64/libart.so (nterp_helper+3736) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #20 pc 00321f7c  /system/framework/framework.jar (offset 1b56
+
+Process: dev.kalle.podcasts
+PID: 0
+UID: 10248
+Frozen: false
+Timestamp: 2026-11-30 22:26:58.029+0100
+Flags: 0x28e83e46
+Package: dev.kalle.podcasts v1 (1.0)
+Foreground: No
+Process-Runtime: 31327
+ErrorId: f340358b-035f-41c4-9ddb-c72c2500e65c
+Build: google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A2/16418371:user/release-keys
+DefaultScreen-State: ON
+Keyguard-Locked: false
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+----- Output from /proc/pressure/memory -----
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1100587
+full avg10=0.00 avg60=0.00 avg300=0.00 total=772172
+----- End output from /proc/pressure/memory -----
+----- Output from /proc/pressure/cpu -----
+some avg10=6.06 avg60=7.99 avg300=11.59 total=465141805
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+----- End output from /proc/pressure/cpu -----
+----- Output from /proc/pressure/io -----
+some avg10=0.00 avg60=0.32 avg300=1.56 total=37743722
+full avg10=0.00 avg60=0.18 avg300=0.74 total=16674955
+----- End output from /proc/pressure/io -----
+
+CPU usage from 7ms to 20780ms later (2026-11-30 22:26:58.036 to 2026-11-30 22:27:18.809):
+  64% 782/system_server: 0% user + 64% kernel / faults: 11123 minor 5 major
+  9.7% 531/android.hardware.graphics.composer3-servic
+"main" prio=6 tid=1 Native
+  | group="main" sCount=1 ucsCount=0 flags=1 obj=0x72240f68 self=0x7d333fa06380
+  | sysTid=782 nice=-2 cgrp=foreground sched=0/0 handle=0x7d34ed369038
+  | state=S schedstat=( 71020713614 70017825073 210268 ) utm=542 stm=6559 core=1 HZ=100
+  | stack=0x7ffc8edf8000-0x7ffc8edfa000 stackSize=8188KB
+  | held mutexes=
+  native: #00 pc 0005dfea  /apex/com.android.runtime/lib64/bionic/libc.so (__epoll_pwait+10) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #01 pc 00017780  /system/lib64/libutils.so (android::Looper::pollOnce+352) (BuildId: b7a1c04525d0c043cfcd4ee3f13e4762)
+  native: #02 pc 00207056  /system/lib64/libandroid_runtime.so (android::android_os_MessageQueue_nativePollOnce +38) (BuildId: e2564b9361f25203d4d8bb218bfef57e)
+  at android.os.MessageQueue.nativePollOnce(Native method)
+  at android.os.MessageQueue.nextDeliQueue(MessageQueue.java:791)
+  at android.os.MessageQueue.next(MessageQueue.java:771)
+  at android.os.Looper.loopOnce(Looper.java:232)
+  at android.os.Looper.loop(Looper.java:397)
+  at com.android.server.SystemServer.run(SystemServer.java:1097)
+  at com.android.server.SystemServer.main(SystemServer.java:727)
+  at java.lang.reflect.Method.invoke(Native method)
+  at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:575)
+  at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:917)
+DumpLatencyMs: 0.5317
+
+"Signal Catcher" daemon prio=10 tid=2 Runnable
+  | group="system" sCount=0 ucsCount=0 flags=0 obj=0x2007980 self=0x7d333fa07f50
+  | sysTid=793 nice=-20 cgrp=foreground sched=0/0 handle=0x7d31eba440c0
+  | state=R schedstat=( 6171166272 1234632408 3471 ) utm=221 stm=395 core=4 HZ=100
+  | stack=0x7d31eb94d000-0x7d31eb94f000 stackSize=988KB
+  | held mutexes= "mutator lock"(shared held)
+  native: #00 pc 0082eb38  /apex/com.android.art/lib64/libart.so (art::DumpNativeStack+1960) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #01 pc 00945765  /apex/com.android.art/lib64/libart.so (art::Thread::DumpStack const+245) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #02 pc 0096b02c  /apex/com.android.art/lib64/libart.so (art::DumpCheckpoint::Run+636) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #03 pc 00962775  /apex/com.android.art/lib64/libart.so (art::ThreadList::RunCheckpoint+2597) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #04 pc 009614c1  /apex/com.android.art/lib64/libart.so (art::ThreadList::Dump+881) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #05 pc 0096105a  /apex/com.android.art/lib64/libart.so (art::ThreadList::DumpForSigQuit+2282) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #06 pc 008ff90f  /apex/com.android.art/lib64/libart.so (art::Runtime::DumpForSigQuit+47) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #07 pc 009251e1  /apex/com.android.art/lib64/libart.so (art::SignalCatcher::Run+6017) (BuildId: ee39087e94b33f52a6702ae4ffb86dc0)
+  native: #08 pc 0008c7af  /apex/com.android.runtime/lib64/bionic/libc.so (__pthread_start +63) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
+  native: #09 pc 0008670d  /apex/com.android.runtime/lib64/bionic/libc.so (__start_thread+45) (BuildId: aa76614279c09bc4bbbbbec6ba4a811e)
