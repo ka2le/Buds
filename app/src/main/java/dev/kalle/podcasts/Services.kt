@@ -30,6 +30,7 @@ fun PodcastRepository.mediaItem(episode: Episode): MediaItem {
     return MediaItem.Builder().setMediaId(episode.id).setUri(uri).setMediaMetadata(MediaMetadata.Builder().setTitle(episode.title).setArtist(podcast?.title).setAlbumTitle(podcast?.title).setArtworkUri((episode.artwork ?: podcast?.artwork)?.let(android.net.Uri::parse)).build()).build()
 }
 
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var session: MediaSession? = null
@@ -105,6 +106,7 @@ class PlaybackService : MediaSessionService() {
 }
 
 /** One episode at a time, so "next" and "previous" (headset, car, watch) mean skip forward and back. */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 private class SkippingPlayer(player: Player) : ForwardingPlayer(player) {
     private val skips = intArrayOf(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
     override fun seekToNext() = seekForward()
