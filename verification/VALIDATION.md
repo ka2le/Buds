@@ -51,4 +51,6 @@ The public project is now named Buds. The launcher label, download notification 
 - README/development guide local links resolve. Signing material, APKs, local SDK configuration and local ML research are excluded from Git. Credential-pattern scans found no matches in staged source or committed text history.
 - The release attachment is `Buds.apk`; its checksum is published as `SHA256SUMS.txt` in GitHub Releases. CI uses a disposable development signing key; published APKs retain the local maintainer key.
 
-Release APK SHA-256: `c16e0074e782b977422381740a2b529ba18ba91bd7c675e566a4ffbf71bb0480`.
+Release APK SHA-256: `d0f2b50ea01ec1520a4ff307b3b162be2a6801e5cb892f78344074da49318cb0`.
+
+Final publication check: Media3 experimental API use is explicitly opted into on the playback service and forwarding player. After that declaration fix, `testDebugUnitTest lintRelease assembleRelease` passed (18 tests, zero failures/errors; release lint zero errors). GitHub Actions installs platform-tools explicitly because the Android SDK no longer offers the obsolete `tools` package.
