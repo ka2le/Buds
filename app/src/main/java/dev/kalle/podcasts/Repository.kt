@@ -47,6 +47,9 @@ class PodcastRepository(private val context: Context) {
     private val downloadJobs = ConcurrentHashMap<String, Job>()
     var beforeRemoveSource: (suspend (String) -> Unit)? = null
     var onPreferencesChanged: (() -> Unit)? = null
+    // The playback service owns this session state; activity recreation only observes it.
+    val sleepTimer = MutableStateFlow(SleepTimerState())
+    var changeSleepTimer: ((SleepTimerState) -> Unit)? = null
     private val subscribing = Mutex()
     suspend fun change(block: (Library) -> Library) = withContext(Dispatchers.IO) { mutex.withLock { val next = block(mutable.value); persist(next); mutable.value = next } }
     private fun persist(library: Library) {

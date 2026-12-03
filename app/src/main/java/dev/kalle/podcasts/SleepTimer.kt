@@ -1,0 +1,41 @@
+package dev.kalle.podcasts
+
+/** Session-only listening limit. Monotonic wall time is independent of playback speed. */
+data class SleepTimerState(val remainingMs: Long? = null, val episodeId: String? = null) {
+    val active get() = remainingMs != null || episodeId != null
+}
+
+class SleepTimer {
+    var state = SleepTimerState()
+        private set
+    private var lastTime: Long? = null
+    private var listening = false
+
+    fun set(value: SleepTimerState, now: Long, playing: Boolean) {
+        state = value
+        lastTime = now
+        listening = playing
+    }
+
+    /** Returns true exactly once on duration expiry; paused/buffering time never counts. */
+    fun update(now: Long, playing: Boolean): Boolean {
+        val elapsed = if (listening) (now - (lastTime ?: now)).coerceAtLeast(0) else 0
+        lastTime = now
+        listening = playing
+        val remaining = state.remainingMs ?: return false
+        if (remaining <= elapsed) { state = SleepTimerState(); return true }
+        state = state.copy(remainingMs = remaining - elapsed)
+        return false
+    }
+
+    /** End limits belong to the episode chosen by the listener, never a later selection. */
+    fun ended(id: String): Boolean {
+        if (state.episodeId != id) return false
+        state = SleepTimerState()
+        return true
+    }
+
+    fun transition(id: String?) {
+        if (state.episodeId != null && state.episodeId != id) state = SleepTimerState()
+    }
+}

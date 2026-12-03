@@ -57,6 +57,8 @@ Tap a podcast cover to browse episodes. The download button becomes Play once th
 
 Tap the mini player to expand it. Collapse it to return to browsing. Settings is always at the top right; each podcast can inherit or override your general settings. **Playback groups** lets you decide which podcasts can continue into one another.
 
+In the full player, tap **Sleep timer · Off** to choose 5, 15, 30 or 60 minutes of listening, or **End of episode**. Pause time does not count. The active timer offers **+5 min** and **Off**; expiry pauses and keeps your position and download without marking the episode played or starting the next one. It stays active while browsing or in the background, and resets to Off if the playback service restarts.
+
 Auto-download is off initially and only picks up new episodes discovered after subscribing. Finished-download cleanup and automatic playback continuation are on initially. Android may defer background refresh according to battery and device policy.
 
 ## Build from source
@@ -103,3 +105,9 @@ GitHub Actions runs JVM tests, release lint and an optimized build. Existing ver
 ## Feedback
 
 [Open an issue](https://github.com/ka2le/Buds/issues) with your Android version, what you expected and the steps to reproduce it. Include a feed URL when it helps, after removing any private access tokens.
+
+## Latest update — 3 December 2026
+
+Optional listening-duration or end-of-episode sleep timer, with +5 minutes and Off. Expiry preserves position, download and unplayed state without advancing the queue.
+
+[Download the latest APK](https://github.com/ka2le/Buds/releases/latest/download/Buds.apk) · [Changes and verification](docs/RELEASE-2026-12-03.md)

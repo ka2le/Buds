@@ -131,6 +131,7 @@ class EpisodeActions(
     val downloads by repo.downloads.collectAsState()
     val storageError by repo.storageError.collectAsState()
     val refreshing by repo.refreshing.collectAsState()
+    val sleepTimer by repo.sleepTimer.collectAsState()
     val scope = rememberCoroutineScope()
     var route by rememberSaveable { mutableStateOf("home") }
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
@@ -227,6 +228,9 @@ class EpisodeActions(
                     customSpeed = library.podcast(episode.podcastId)?.overrides?.speed != null,
                     player = player,
                     download = downloads[episode.id],
+                    sleepTimer = sleepTimer,
+                    changeSleepTimer = { repo.changeSleepTimer?.invoke(it) },
+                    timerAvailable = controller != null && player.id == episode.id,
                     actions = actions,
                     collapse = { fullPlayer = false },
                     changeSpeed = { speed -> scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = speed) } } },

@@ -37,6 +37,14 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val repo get() = repository
     private var completed: String? = null
+    private val sleepTimer = SleepTimer()
+    private var timerStoppedEpisode: String? = null
+    private fun updateSleepTimer(): Boolean {
+        val expired = sleepTimer.update(android.os.SystemClock.elapsedRealtime(), player.isPlaying)
+        repo.sleepTimer.value = sleepTimer.state
+        if (expired) { timerStoppedEpisode = player.currentMediaItem?.mediaId; player.pause(); saveProgress() }
+        return expired
+    }
     override fun onCreate() {
         super.onCreate()
         // Headset, notification and lock-screen skips match the app's −15 / +30 buttons.
@@ -55,18 +63,45 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, SkippingPlayer(player)).setSessionActivity(activity).setMediaButtonPreferences(buttons).build()
         repo.beforeRemoveSource = { id -> withContext(Dispatchers.Main) { if (player.currentMediaItem?.mediaId == id) { player.pause(); player.clearMediaItems() } } }
         repo.onPreferencesChanged = { applySpeed() }
+        repo.changeSleepTimer = { value ->
+            updateSleepTimer()
+            sleepTimer.set(value, android.os.SystemClock.elapsedRealtime(), player.isPlaying)
+            repo.sleepTimer.value = sleepTimer.state
+        }
         repo.library.value.episode(repo.library.value.selectedEpisode)?.let { episode ->
             player.setMediaItem(repo.mediaItem(episode), episode.position)
             applySpeed()
             // Deliberately restored paused. Prepare only upon an explicit play action.
         }
         player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { completed = null; applySpeed() }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveProgress() }
-            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) { saveProgress() }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                completed = null; timerStoppedEpisode = null
+                sleepTimer.transition(mediaItem?.mediaId)
+                updateSleepTimer(); applySpeed()
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { updateSleepTimer(); if (!isPlaying) saveProgress() }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Explicit resume after expiry can finish normally later; it never rearms the timer.
+                if (playWhenReady) timerStoppedEpisode = null
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (newPosition.positionMs < player.duration) { completed = null; timerStoppedEpisode = null }
+                saveProgress()
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     val id = player.currentMediaItem?.mediaId ?: return
+                    // Resolve a coincident duration/end limit BEFORE completion, cleanup or queueing.
+                    // An earlier isPlaying callback may already have consumed duration expiry.
+                    val durationExpired = updateSleepTimer()
+                    val endLimit = sleepTimer.ended(id)
+                    repo.sleepTimer.value = sleepTimer.state
+                    if (durationExpired || endLimit || id == timerStoppedEpisode) {
+                        completed = id
+                        timerStoppedEpisode = id
+                        player.pause(); saveProgress()
+                        return
+                    }
                     if (id != completed) {
                         completed = id
                         // Only real listening continues: a paused seek to the end just stops, as before.
@@ -89,6 +124,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
         serviceScope.launch { while (isActive) { delay(5000); if (player.isPlaying) saveProgress() } }
+        serviceScope.launch { while (isActive) { delay(250); updateSleepTimer() } }
     }
     private fun applySpeed() { player.currentMediaItem?.mediaId?.let { id -> repo.library.value.episode(id)?.let { player.setPlaybackSpeed(repo.library.value.effective(it.podcastId).speed) } } }
     private fun saveProgress() {
@@ -101,6 +137,8 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) { if (!player.playWhenReady && !repo.hasDownloads) stopSelf() }
     override fun onDestroy() {
         saveProgress(); repo.beforeRemoveSource = null; repo.onPreferencesChanged = null
+        sleepTimer.set(SleepTimerState(), android.os.SystemClock.elapsedRealtime(), false)
+        repo.changeSleepTimer = null; repo.sleepTimer.value = SleepTimerState()
         session?.release(); player.release(); serviceScope.cancel(); super.onDestroy()
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +80,7 @@ import kotlin.math.roundToInt
 @Composable fun FullPlayer(
     episode: Episode, podcast: Podcast?, speed: Float, defaultSpeed: Float, customSpeed: Boolean, player: PlayerSnapshot, download: DownloadProgress?,
     actions: EpisodeActions, collapse: () -> Unit, changeSpeed: (Float) -> Unit, resetSpeed: () -> Unit, openSettings: () -> Unit, retry: () -> Unit, seekTo: (Long) -> Unit,
+    sleepTimer: SleepTimerState, changeSleepTimer: (SleepTimerState) -> Unit, timerAvailable: Boolean,
 ) {
     val current = player.id == episode.id
     val total = (if (current) player.duration else null) ?: episode.duration
@@ -148,6 +150,7 @@ import kotlin.math.roundToInt
             }
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            SleepTimerControl(sleepTimer, episode.id, timerAvailable, changeSleepTimer)
             if (current && player.error != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Mark.Warning, Danger, Modifier.size(18.dp))
                 Text(player.error, Modifier.weight(1f).padding(start = 8.dp), color = Danger, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -172,6 +175,31 @@ import kotlin.math.roundToInt
                     Text("−${clock(total - shown)}", Modifier.semantics { contentDescription = "${clock(total - shown)} remaining" }, color = TimeBlue, fontSize = 14.sp, style = Figures)
                 }
             } else Text(clock(position), Modifier.fillMaxWidth().padding(top = 12.dp), color = TimeBlue, fontSize = 14.sp, style = Figures, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Routine timer choices stay beside transport and apply immediately, like speed. */
+@Composable private fun SleepTimerControl(state: SleepTimerState, episodeId: String, available: Boolean, change: (SleepTimerState) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ expanded = !expanded }, Modifier.weight(1f).semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+                val value = state.remainingMs?.let { clock(((it + 999) / 1000) * 1000) }
+                    ?: if (state.episodeId != null) "End of episode" else "Off"
+                Text("Sleep timer · $value", color = if (state.active) TimeBlue else Muted, style = Figures)
+            }
+            if (state.remainingMs != null && available) TextButton({ change(state.copy(remainingMs = state.remainingMs + 300_000)) }) { Text("+5 min", color = Orange) }
+            if (state.active && available) TextButton({ change(SleepTimerState()) }) { Text("Off", color = Orange) }
+        }
+        if (expanded) {
+            if (!available) Text("Connect the player to set a timer.", color = Muted, fontSize = 14.sp)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                listOf(5, 15, 30, 60).forEach { minutes ->
+                    TextButton({ change(SleepTimerState(remainingMs = minutes * 60_000L)); expanded = false }, enabled = available) { Text("$minutes min") }
+                }
+                TextButton({ change(SleepTimerState(episodeId = episodeId)); expanded = false }, enabled = available) { Text("End of episode") }
+            }
         }
     }
 }
