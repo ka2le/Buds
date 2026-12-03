@@ -21,6 +21,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import java.io.File
 
@@ -60,7 +62,19 @@ class PlaybackService : MediaSessionService() {
             CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back 15 seconds").setSlots(CommandButton.SLOT_BACK).build(),
             CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Forward 30 seconds").setSlots(CommandButton.SLOT_FORWARD).build(),
         )
-        session = MediaSession.Builder(this, SkippingPlayer(player)).setSessionActivity(activity).setMediaButtonPreferences(buttons).build()
+        session = MediaSession.Builder(this, SkippingPlayer(player))
+            .setSessionActivity(activity).setMediaButtonPreferences(buttons)
+            .setCallback(object : MediaSession.Callback {
+                override fun onPlaybackResumption(
+                    mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val library = repo.library.value
+                    val episode = library.episode(library.selectedEpisode)
+                        ?: return Futures.immediateFailedFuture(IllegalStateException("No episode selected"))
+                    player.setPlaybackSpeed(library.effective(episode.podcastId).speed)
+                    return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(repo.mediaItem(episode)), 0, episode.position))
+                }
+            }).build()
         repo.beforeRemoveSource = { id -> withContext(Dispatchers.Main) { if (player.currentMediaItem?.mediaId == id) { player.pause(); player.clearMediaItems() } } }
         repo.onPreferencesChanged = { applySpeed() }
         repo.changeSleepTimer = { value ->
