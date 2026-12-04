@@ -1,0 +1,42 @@
+name: Buds website
+on:
+  push:
+    branches: [master]
+    paths: ['web/**', '.github/workflows/web-pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: buds-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check static application
+        working-directory: web
+        run: npm run check && npm test
+      - name: Package website only
+        run: |
+          mkdir _site
+          cp web/index.html web/app.js web/model.js web/feed.js web/store.js web/style.css web/sw.js web/icon.png _site/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

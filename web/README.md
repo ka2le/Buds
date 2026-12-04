@@ -1,0 +1,29 @@
+# Buds in a browser
+
+Static GitHub Pages application. No build dependencies, account, catalogue, analytics, backend, feed proxy or seeded subscriptions. Runtime files are plain HTML, CSS and JavaScript. Android source and its workflows are independent.
+
+The recurring job: add your own RSS/Atom feeds, browse real audio episodes, listen at your speed, and keep your place and next episodes on this browser. Starts empty. Subscription/feed data, positions, history, queue, group order, drafts and settings persist in the app-specific `buds-web-v1` IndexedDB database.
+
+## Run
+
+Serve the repository over HTTP, then open `/web/` (for example `python -m http.server 58143 --bind 127.0.0.1`). `cd web; npm run check; npm test` runs syntax and focused model checks. No install or bundler is needed. All runtime assets use relative URLs so a GitHub Pages repository subpath works.
+
+The `.github/workflows/web-pages.yml` workflow tests and publishes only the eight website runtime files. Configure this repository's Pages source as **GitHub Actions**. Existing Android workflows are preserved.
+
+## Browser scope
+
+- Add RSS/Atom URLs, refresh and merge by stable enclosure/GUID/Atom identity without discarding earlier episodes or progress. RSS iTunes artwork/duration and relative URLs are supported. Feed responses are bounded to 32 MB and 25 seconds. Episodes render in batches of 60.
+- Direct audio playback, ±15/30/60 skips, seeking, 0.5–3× podcast speed overrides, persistent mini/full player and paused restoration after reload. Explicit ordered queue takes priority, then unplayed episodes in the current podcast and its ordered playback group. Settings can disable continuation.
+- Home **Arrange** exposes move/group/separate actions directly on podcast covers. Group boundaries show membership; order gives priority. Browser groups also determine the cover arrangement. This simplifies Android's separate library and group orders.
+- Listening history and played filtering, in-place episode notes, local settings, per-show order/speed inheritance, sleep timer that counts listening time, optional Media Session controls where supported.
+- **Save audio offline** is explicit and succeeds only when the audio host permits readable CORS requests and storage is available (250 MB/file limit). Streaming often works even when saving is blocked. Failed downloads never count as saved. Audio blobs live in IndexedDB. A project-scoped service worker caches only the application shell; it never intercepts other project paths or remote hosts. Browser data eviction can remove saved content. The app must have loaded online once before offline reload.
+- **Settings → Export backup / Import backup** transfers subscriptions, cached episode metadata, queue/groups, positions/history, drafts and settings as JSON. It excludes audio blobs; save those again in the destination browser. Import validates before replacing and confirms replacement. OPML import adds subscriptions and retains blocked feeds with visible recovery. A blocked feed can also be updated by importing its downloaded RSS/Atom XML beside the entered feed URL.
+- Header fullscreen toggle supports entry, exit and browser state changes. Help in Settings covers touch, keyboard Esc and unsupported browsers. Window/orientation reflows retain mounted state.
+
+## Practical limits
+
+GitHub Pages is HTTPS. HTTP-only hosts and hosts without browser CORS cannot be fetched directly. No CORS proxy, `no-cors` workaround, custom server or security changes are used. A failed refresh retains saved episodes; retry or import feed XML locally. Private feed URLs can contain access tokens: they stay in browser storage and exported backups, and are sent directly to the host you choose. Do not share those backups publicly.
+
+This browser version does not implement Android background jobs, automatic downloads/finished-file cleanup, native audio output routing, event-driven headphone standby or One Breath inter-app gating. It cannot guarantee background playback when a mobile browser suspends the page. Local data does not automatically sync with Android or another device. Feed and enclosure availability remains controlled by publishers.
+
+QA-only live integrations are in `qa/live.html`; they are not shipped in the Pages artifact or added to anyone's library automatically. See `QA.md` for checks and limits.

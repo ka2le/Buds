@@ -1,0 +1,1 @@
+{"name":"buds-static-web","private":true,"type":"module","scripts":{"test":"node --test model.test.js","check":"node --check app.js && node --check feed.js && node --check model.js && node --check store.js && node --check sw.js"}}
