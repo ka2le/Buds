@@ -42,3 +42,11 @@ Local preview served under `/web/`, exercising a non-root asset path.
 ## Limits
 
 Browser and host restrictions are real: feed CORS, HTTPS mixed content, audio codecs, storage quota/eviction and mobile background suspension. Android output routing, headset standby, One Breath, background jobs and automatic download/cleanup are intentionally omitted. No Android emulator or APK build was run for website work. No claim is made for all podcast hosts, Safari/iOS, physical-device headset control or long-term background behavior.
+
+## Current Android-matching follow-up —4 December2026
+
+The historical fullscreen/file-picker limits above were resolved in the new isolated-browser pass: actual fullscreen entry/exit/browser-state updates and backup export/import round trip passed. Native current APK UI was inspected on a task-owned emulator with original synthetic feeds; the emulator is stopped and shared lease released. A NEW independent alignment pass plus native-image follow-up and a DIFFERENT independent cleanup pass implemented app-faithful corrections.
+
+Final owner checks passed repeated add/focus, selection/settings retention, played Undo, streaming, player/speed/timer, groups, backup round trip, viewport/drafts/reload;4model and5browser feed contracts. Additional actual Chromium touch events verified hold/reorder and swipe/immediate Undo. Disconnected shell reload, bundled native Roboto and saved blob audio passed. Unsupported/denied fullscreen fixtures and failed feed recovery passed. Native finger hardware/dragging, headset/One Breath/output routing and background work remain outside the exercised scope.
+
+See [PARITY.md](PARITY.md) for precise implementation/evidence and the durable local native/web reference inventory at `E:/Codex/App UI Reference/buds/README.md`. These checks used only fresh owned Playwright Chromium contexts, never the personal browser/profile/downloads.

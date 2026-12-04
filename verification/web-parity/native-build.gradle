@@ -1,0 +1,4 @@
+// Task-owned APK output; native sources are read-only for this website task.
+gradle.beforeProject { project ->
+    if (project.path == ':app') project.layout.buildDirectory.set(project.rootProject.file('verification/web-parity/native-build'))
+}

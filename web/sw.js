@@ -1,5 +1,5 @@
-const CACHE='buds-web-shell-v1';
-const ASSETS=['./','./index.html','./style.css','./app.js','./model.js','./feed.js','./store.js','./icon.png'];
+const CACHE='buds-web-shell-v2';
+const ASSETS=['./','./index.html','./style.css','./app.js','./model.js','./feed.js','./store.js','./icon.png','./Roboto-Android.woff2','./Roboto-LICENSE.txt'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('buds-web-shell-')&&k!==CACHE).map(k=>caches.delete(k))))));
 self.addEventListener('fetch',event=>{const url=new URL(event.request.url),scope=new URL(self.registration.scope);if(event.request.method!=='GET'||url.origin!==scope.origin||!url.pathname.startsWith(scope.pathname))return;if(!ASSETS.some(asset=>new URL(asset,scope).pathname===url.pathname))return;event.respondWith(fetch(event.request,{cache:'no-cache'}).then(response=>{if(response.ok){const copy=response.clone();event.waitUntil(caches.open(CACHE).then(cache=>cache.put(event.request,copy)));}return response;}).catch(()=>caches.match(event.request).then(r=>r||Response.error())));});

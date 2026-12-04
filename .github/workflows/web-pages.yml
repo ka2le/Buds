@@ -23,7 +23,7 @@ jobs:
       - name: Package website only
         run: |
           mkdir _site
-          cp web/index.html web/app.js web/model.js web/feed.js web/store.js web/style.css web/sw.js web/icon.png _site/
+          cp web/index.html web/app.js web/model.js web/feed.js web/store.js web/style.css web/sw.js web/icon.png web/Roboto-Android.woff2 web/Roboto-LICENSE.txt _site/
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:

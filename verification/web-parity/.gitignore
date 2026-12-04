@@ -1,0 +1,10 @@
+node_modules/
+avd/
+android-user/
+native-build/
+python-deps/
+Roboto-Android.ttf
+android-fonts.xml
+implement.py
+*.log
+package-lock.json
