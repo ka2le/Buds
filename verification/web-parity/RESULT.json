@@ -1,0 +1,24 @@
+{
+  "runtime_commit": "867fe0bca03d0c0fb36bfc9f5619b1c42e1958ab",
+  "pages_run": 47318483711,
+  "url": "https://ka2le.github.io/Buds/",
+  "native_apk_sha256": "91ac5dc4ac2feeed92990f30eed1438aab97afef34e967fed6d59c45c14037cc",
+  "checks": [
+    "native representative flow",
+    "two sequential independent passes",
+    "syntax",
+    "4 model contracts",
+    "5 browser feed contracts",
+    "ordinary flow/fullscreen/backup",
+    "disconnected shell/font/blob playback",
+    "touch hold/reorder/swipe/Undo",
+    "live Pages RSS/audio/seek/paused reload"
+  ],
+  "limits": [
+    "native physical touch/hold not exercised",
+    "host CORS/media policy",
+    "mobile background suspension",
+    "excluded Android integrations"
+  ],
+  "status": "complete"
+}

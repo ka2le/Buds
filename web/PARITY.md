@@ -51,4 +51,13 @@ Static Pages calls feed/media hosts directly. Host CORS, mixed-content, codec, s
 - **Offline/recovery**: disconnected shell reload, local Roboto and stored blob playback passed. Unsupported/denied fullscreen and failed feed recovery passed explicit failure fixtures at360px. No browser security settings changed.
 - **Scope**: no native source/model/store changes or new backend. Native finger dragging and physical-device behavior remain unverified. Only owned website/workflow/reference handoff and scoped verification text are publication candidates; unrelated dirty Android changes are untouched.
 
-Publication verification is recorded below after the scoped commit deploys.
+## Published and verified
+
+Published at **https://ka2le.github.io/Buds/** from commit `867fe0bca03d0c0fb36bfc9f5619b1c42e1958ab`. Existing GitHub Actions Pages run [47318483711](https://github.com/ka2le/Buds/actions/runs/47318483711) completed build,checks,website-only packaging and deployment successfully.
+
+Fresh owned Playwright Chromium context at the deployed `/Buds/` origin confirmed local Roboto load, no header fullscreen duplicate, actual Settings fullscreen entry/exit, real Vergecast RSS subscription and60rendered episodes, real streaming plus+30seek (position30.00787,duration6507.754956seconds), pause and paused restoration after reload. Temporary QA data existed only in that isolated context, which was closed. No personal browser/profile/downloads were used.
+
+Native emulator was stopped and exclusive capture lease released before the follow-up agents. Reference index: `E:/Codex/App UI Reference/buds/README.md`; preferred final web comparison directory: `2026-12-04-parity-v1/web/final-owner-v2/`. Deployed empty/fullscreen captures contain no third-party podcast artwork.
+
+Source corrections are in `E:/Codex/Podcast app/web`; clean scoped publication history is in `E:/Codex/Buds-web-publish`, branch `codex/buds-web-parity`. Native root checkout's unrelated dirty files and original Git position are preserved.
+
