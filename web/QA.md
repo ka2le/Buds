@@ -32,7 +32,12 @@ Local preview served under `/web/`, exercising a non-root asset path.
 - Browser Export created a 9,635,659-byte JSON file in the configured Downloads folder. Its content is only the QA library. The exported file passes the same import validator, with two feeds, 4,186 episodes, a two-episode queue, a two-show group, retained position and per-show speed. No backup file is included in source or deployment.
 - Automated file import was blocked by the browser extension's file access permission. No extension/security settings were changed; the file chooser round trip remains unverified. Validation of the actual exported data passed locally.
 - Fullscreen requests from the automated/background tab were rejected with “not granted”; the app retained its state and showed its browser fallback. Actual foreground fullscreen entry/exit remains unverified in this environment.
-- Deployment verification is recorded after the initial publication.
+- Published at https://ka2le.github.io/Buds/ from commit `4820d344c0ca2c3f4c3b2261d4594f7e3278b737`. GitHub Actions run `47298324656` completed its website checks, packaging and Pages deploy successfully.
+- The deployed repository-path URL opened with an empty library and correct relative assets. Added a real Vergecast feed at the Pages origin, browsed its actual episodes and streamed an episode. Reload restored its paused position.
+- Verified actual 360×740 and 740×360 viewport geometry on the deployed full player, with rendered captures inspected. Resizing retained the episode position (~33 seconds) and 1.25× speed. Earlier native screenshots occasionally lagged the DOM; final browser screenshots confirmed the target layouts.
+- A real local-preview episode successfully saved offline. After reload, its audio source was a persisted `blob:http://127.0.0.1:58143/...`, played from ~59 seconds and was paused after verification. Fully disconnected shell reload and storage eviction remain untested.
+- A temporary single-feed subscription was created in this browser's deployed-origin library solely for QA. Its removal confirmation was invoked, but final cleanup could not be re-observed after shared-browser native file-dialog interference. No samples exist in the shipped source; a fresh browser starts empty.
+- Final runtime syntax checks and model checks passed. Only `web/` and the new web workflow were published; no dirty Android files, personal data or backup exports were included.
 
 ## Limits
 
