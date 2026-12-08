@@ -78,7 +78,8 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
         TopBar {
             // Return to the containing settings; the settings toggle itself always dismisses.
             TextButton(back, shape = PodSmall, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Settings", color = Orange) }
-            Text("Playback groups", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Buds()
+            Text("Playback groups", Modifier.weight(1f).padding(start = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Tool(Mark.Settings, "Close settings", onClick = close)
         }
         if (joining != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

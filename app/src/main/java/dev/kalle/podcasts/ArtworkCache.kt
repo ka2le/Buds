@@ -11,7 +11,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,18 +44,8 @@ class ArtworkCache(private val directory: File, private val retainedUrls: () -> 
                     val connection = FeedNetwork.connection(url)
                     try {
                         require(connection.responseCode in 200..299)
-                        connection.inputStream.use { input ->
-                            val output = ByteArrayOutputStream()
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                require(output.size() + count <= 5 * 1024 * 1024)
-                                output.write(buffer, 0, count)
-                            }
-                            output.toByteArray()
-                        }
+                        require(connection.contentLengthLong <= ArtworkSource.MAX_BYTES)
+                        connection.inputStream.use { input -> ArtworkSource.read(input) { ensureActive() } }
                     } finally { connection.disconnect() }
                 }
                 val bitmap = decode(bytes) ?: return@withLock null
@@ -66,7 +55,10 @@ class ArtworkCache(private val directory: File, private val retainedUrls: () -> 
                         directory.mkdirs()
                         val partial = File(directory, "${file.name}.part")
                         try {
-                            partial.writeBytes(bytes)
+                            // Store the already downsampled bitmap, not a multi-megabyte original.
+                            partial.outputStream().use { output ->
+                                check(bitmap.compress(if (bitmap.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, output))
+                            }
                             check(partial.renameTo(file))
                         } finally { partial.delete() }
                         val retained = retainedUrls().map { stableId(it) }.toSet() + file.name

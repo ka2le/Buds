@@ -8,8 +8,10 @@ data class Preferences(val speed: Float = 1f, val autoDownload: Boolean = false,
 data class Overrides(val speed: Float? = null, val autoDownload: Boolean? = null, val deleteFinished: Boolean? = null, val order: EpisodeOrder? = null) {
     fun effective(defaults: Preferences) = defaults.copy(speed = speed ?: defaults.speed, autoDownload = autoDownload ?: defaults.autoDownload, deleteFinished = deleteFinished ?: defaults.deleteFinished, order = order ?: defaults.order)
 }
-data class Podcast(val id: String, val url: String, val title: String, val description: String = "", val artwork: String? = null, val overrides: Overrides = Overrides(), val hidePlayed: Boolean = true, val refreshedAt: Long = 0, val error: String? = null)
-data class Episode(val id: String, val podcastId: String, val identity: String, val title: String, val description: String, val audio: String, val artwork: String? = null, val published: Long = 0, val duration: Long? = null, val position: Long = 0, val played: Boolean = false, val localFile: String? = null, val downloadError: String? = null)
+data class Podcast(val id: String, val url: String, val title: String, val description: String = "", val artwork: String? = null, val overrides: Overrides = Overrides(), val hidePlayed: Boolean = true, val refreshedAt: Long = 0, val error: String? = null, val refreshAttemptedAt: Long = 0)
+/** Failed requests get the same cooldown as successful ones, including after relaunch. */
+fun Podcast.isRefreshDue(now: Long) = now - maxOf(refreshedAt, refreshAttemptedAt) >= 30 * 60 * 1000L
+data class Episode(val id: String, val podcastId: String, val identity: String, val title: String, val description: String, val audio: String, val artwork: String? = null, val published: Long = 0, val duration: Long? = null, val position: Long = 0, val played: Boolean = false, val localFile: String? = null, val downloadError: String? = null, val episodeNumber: Int? = null, val seasonNumber: Int? = null)
 /** [pendingDeletes]: marked played with an Undo still open; delete-finished applies once it closes (or on next launch). */
 data class Library(val preferences: Preferences = Preferences(), val podcasts: List<Podcast> = emptyList(), val episodes: List<Episode> = emptyList(), val selectedEpisode: String? = null, val pendingDeletes: List<String> = emptyList(), val playbackGroups: List<List<String>> = emptyList(), val downloadsExpanded: Boolean = true) {
     fun podcast(id: String) = podcasts.find { it.id == id }
@@ -60,7 +62,7 @@ fun episodeRange(episodes: List<Episode>, anchor: String, above: Boolean): Set<S
     if (index < 0) return emptySet()
     return (if (above) episodes.take(index + 1) else episodes.drop(index)).map { it.id }.toSet()
 }
-data class ParsedEpisode(val identity: String, val title: String, val description: String, val audio: String, val artwork: String?, val published: Long, val duration: Long?)
+data class ParsedEpisode(val identity: String, val title: String, val description: String, val audio: String, val artwork: String?, val published: Long, val duration: Long?, val episodeNumber: Int? = null, val seasonNumber: Int? = null)
 data class ParsedFeed(val title: String, val description: String, val artwork: String?, val episodes: List<ParsedEpisode>)
 data class MergeResult(val library: Library, val newEpisodeIds: List<String>)
 fun stableId(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
@@ -68,7 +70,7 @@ fun mergeFeed(library: Library, podcast: Podcast, parsed: ParsedFeed, now: Long)
     val previous = library.episodes.filter { it.podcastId == podcast.id }.associateBy { it.identity }
     val incoming = parsed.episodes.distinctBy { it.identity }.map { raw ->
         val old = previous[raw.identity]
-        Episode(old?.id ?: stableId(podcast.id + raw.identity), podcast.id, raw.identity, raw.title, raw.description, raw.audio, raw.artwork?.takeIf { it.isNotBlank() } ?: old?.artwork, raw.published, raw.duration ?: old?.duration, old?.position ?: 0, old?.played ?: false, old?.localFile, old?.downloadError)
+        Episode(old?.id ?: stableId(podcast.id + raw.identity), podcast.id, raw.identity, raw.title, raw.description, raw.audio, raw.artwork?.takeIf { it.isNotBlank() } ?: old?.artwork, raw.published, raw.duration ?: old?.duration, old?.position ?: 0, old?.played ?: false, old?.localFile, old?.downloadError, raw.episodeNumber ?: old?.episodeNumber, raw.seasonNumber ?: old?.seasonNumber)
     }
     val incomingIds = incoming.map { it.id }.toSet()
     val all = library.episodes.filter { it.id !in incomingIds } + incoming

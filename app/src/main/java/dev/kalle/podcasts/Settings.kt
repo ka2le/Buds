@@ -6,14 +6,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,16 +44,21 @@ import kotlinx.coroutines.launch
     // Marking everything played deletes every download when delete-finished applies: worth a question.
     val removedByMarkAll = if (effective.deleteFinished) downloads else 0
     val scroll = rememberLazyListState()
+    val headphoneResume by repo.headphoneResumeEnabled.collectAsState()
+    val headphoneError by repo.headphoneResumeError.collectAsState()
+    var headphoneHelp by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     fun overrides(change: (Overrides) -> Overrides) { podcast?.let { p -> repo.scope.launch { repo.setOverrides(p.id, change) } } }
     fun prefs(change: (Preferences) -> Preferences) { repo.scope.launch { repo.setPreferences(change) } }
     Column(Modifier.fillMaxSize()) {
         TopBar {
-            Spacer(Modifier.width(10.dp))
+            Buds()
+            Spacer(Modifier.width(4.dp))
             if (podcast != null) Artwork(podcast.artwork, podcast.title, Modifier.padding(end = 10.dp).size(34.dp), PodSmall)
             Text(podcast?.title ?: "Settings", Modifier.weight(1f).padding(end = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Tool(Mark.Settings, "Close settings", onClick = close)
         }
-        LazyColumn(state = scroll, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 28.dp)) {
+        LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 28.dp)) {
             item("speed") {
                 SettingLabel("Playback speed", if (custom.speed != null) speedLabel(defaults.speed) else null) { overrides { it.copy(speed = null) } }
                 SpeedControl(effective.speed, { value -> if (podcast == null) prefs { it.copy(speed = value) } else overrides { it.copy(speed = value) } }, Modifier.padding(bottom = 6.dp))
@@ -66,6 +76,34 @@ import kotlinx.coroutines.launch
             if (podcast == null) item("next") {
                 SettingSwitch("Play the next download when an episode ends", defaults.playNext, null, {}) { value -> prefs { it.copy(playNext = value) } }
             }
+            if (podcast == null) item("headphones") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SettingSwitch("Use Buds for headphone Play", headphoneResume, null, {}, repo::setHeadphoneResume) }
+                    Box {
+                        @Suppress("DEPRECATION")
+                        TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text("About headphone Play") } }, state = rememberTooltipState()) {
+                            IconButton({ headphoneHelp = !headphoneHelp }, Modifier.semantics { stateDescription = if (headphoneHelp) "Expanded" else "Collapsed" }) {
+                                Icon(Icons.Outlined.Info, "About headphone Play", tint = Muted)
+                            }
+                        }
+                        DropdownMenu(headphoneHelp, { headphoneHelp = false }, shape = PodMedium, containerColor = Raised) {
+                            Text("A brief silent clip makes Buds ready for the headphone Play button when headphones connect, or other media stops while they’re connected. Your podcast stays paused. Active media is left alone. Android keeps a silent standby notification while this is on.",
+                                Modifier.widthIn(max = 288.dp).padding(horizontal = 16.dp, vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
+                }
+                headphoneError?.let { message ->
+                    Text(message, color = Danger, fontSize = 14.sp)
+                    Row {
+                        TextButton(repo::retryHeadphoneResume) { Text("Retry", color = Orange) }
+                        if (message.contains("Android app settings")) TextButton({
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:${context.packageName}")))
+                        }) { Text("App settings", color = Orange) }
+                    }
+                }
+            }
             item("groups") { ActionRow("Playback groups", navigation = true, onClick = openGroups) }
             item("order") {
                 SettingLabel("Episode order", if (custom.order != null) orderLabel(defaults.order) else null) { overrides { it.copy(order = null) } }
@@ -82,15 +120,15 @@ import kotlinx.coroutines.launch
                 }
             }
             if (podcast != null) {
-                item("actions") {
+                item("actions-header") {
                     Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Episodes", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         GroupRule(Modifier.padding(start = 10.dp).weight(1f).height(8.dp))
                     }
-                    ActionRow("Mark all played") { if (removedByMarkAll > 0) confirmMarkAll = true else repo.scope.launch { repo.markAll(podcast.id, true) } }
-                    ActionRow("Mark all unplayed") { repo.scope.launch { repo.markAll(podcast.id, false) } }
-                    ActionRow("Unsubscribe", danger = true) { if (downloads > 0) confirmUnsubscribe = true else unsubscribe(podcast) }
                 }
+                item("mark-all-played") { ActionRow("Mark all played") { if (removedByMarkAll > 0) confirmMarkAll = true else repo.scope.launch { repo.markAll(podcast.id, true) } } }
+                item("mark-all-unplayed") { ActionRow("Mark all unplayed") { repo.scope.launch { repo.markAll(podcast.id, false) } } }
+                item("unsubscribe") { ActionRow("Unsubscribe", danger = true) { if (downloads > 0) confirmUnsubscribe = true else unsubscribe(podcast) } }
                 item("url") { FeedUrl(podcast.url) }
             }
         }

@@ -1,4 +1,8 @@
 <p align="center">
+
+## Android release — 8 December 2026
+
+Podcast notes linked to Sir Knote, local audio clip export, bounded artwork caching, podcast metadata and redirect recovery, alongside current audio output and listening controls. See [verified 1.0.2 source and APK notes](RELEASE-2026-12-08.md).
   <img src="docs/icon.png" width="112" alt="Buds — two beans talking">
 </p>
 

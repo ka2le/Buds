@@ -45,7 +45,7 @@ object FeedParser {
             val episodeTitle = cleanText(entry.text("title")).ifBlank { "Untitled episode" }
             val published = parseDate(entry.text("pubDate", "published", "updated", "date"))
             val identity = entry.text("guid", "id").ifBlank { audio }
-            ParsedEpisode(identity, episodeTitle, cleanText(entry.text("encoded", "description", "content", "summary")), audio, artwork(entry, baseUrl), published, parseDuration(entry.text("duration")))
+            ParsedEpisode(identity, episodeTitle, cleanText(entry.text("encoded", "description", "content", "summary")), audio, artwork(entry, baseUrl), published, parseDuration(entry.text("duration")), entry.text("episode").toIntOrNull()?.takeIf { it >= 0 }, entry.text("season").toIntOrNull()?.takeIf { it >= 0 })
         }
         return ParsedFeed(title, cleanText(channel.text("description", "subtitle")), artwork(channel, baseUrl), episodes)
     }
@@ -72,6 +72,7 @@ object FeedParser {
 
 object FeedNetwork {
     const val MAX_FEED_BYTES = 8 * 1024 * 1024
+    const val MAX_REDIRECTS = 20
     fun validatedUrl(raw: String): String {
         val uri = runCatching { URI(raw.trim()) }.getOrElse { throw IllegalArgumentException("Enter a complete http or https RSS URL.") }
         require((uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()) { "Enter a complete http or https RSS URL." }
@@ -79,7 +80,9 @@ object FeedNetwork {
     }
     fun connection(url: String): HttpURLConnection {
         var current = validatedUrl(url)
-        repeat(6) { redirect ->
+        val visited = mutableSetOf<String>()
+        repeat(MAX_REDIRECTS + 1) { redirect ->
+            require(visited.add(current)) { "The server returned a redirect loop." }
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000; readTimeout = 20000; instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "Buds/1.0.0 (Android RSS reader)")
@@ -88,7 +91,8 @@ object FeedNetwork {
             if (status !in listOf(301, 302, 303, 307, 308)) return connection
             val location = connection.getHeaderField("Location")
             connection.disconnect()
-            require(!location.isNullOrBlank() && redirect < 5) { "Too many redirects or missing redirect URL." }
+            require(!location.isNullOrBlank()) { "The server redirected without a destination URL." }
+            require(redirect < MAX_REDIRECTS) { "Too many redirects (more than $MAX_REDIRECTS)." }
             current = validatedUrl(URI(current).resolve(location).toString())
         }
         error("Too many redirects.")

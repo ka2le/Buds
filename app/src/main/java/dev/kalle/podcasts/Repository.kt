@@ -23,6 +23,7 @@ class PodcastsApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         repository = PodcastRepository(this)
+        PodcastNotesClient.get(this).resumeClips()
         getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(601, ComponentName(this, RefreshJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6 * 60 * 60 * 1000L).build())
     }
 }
@@ -30,6 +31,20 @@ val Context.repository: PodcastRepository get() = (applicationContext as Podcast
 data class DownloadProgress(val bytes: Long = 0, val total: Long = -1)
 
 class PodcastRepository(private val context: Context) {
+    private val headphonePreferences = context.getSharedPreferences("headphones", Context.MODE_PRIVATE)
+    val headphoneResumeEnabled = MutableStateFlow(headphonePreferences.getBoolean("resume", false))
+    val headphoneResumeError = MutableStateFlow<String?>(null)
+    val listeningNotice = MutableStateFlow<String?>(null)
+    var appVisible = false
+    var ownsAudio = false
+    var ownAudioEndedAt = 0L
+    fun setHeadphoneResume(enabled: Boolean) {
+        headphonePreferences.edit().putBoolean("resume", enabled).apply()
+        headphoneResumeEnabled.value = enabled
+        headphoneResumeError.value = null
+        HeadphoneStandbyService.reconcile(context)
+    }
+    fun retryHeadphoneResume() = HeadphoneStandbyService.reconcile(context)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val file = AtomicFile(File(context.filesDir, "library.json"))
@@ -55,8 +70,8 @@ class PodcastRepository(private val context: Context) {
     private fun persist(library: Library) {
         val json = JSONObject().put("version", 1).put("preferences", preferencesJson(library.preferences)).put("selected", library.selectedEpisode).put("pendingDeletes", JSONArray(library.pendingDeletes)).put("downloadsExpanded", library.downloadsExpanded)
         json.put("playbackGroups", JSONArray().apply { library.playbackLayout().forEach { put(JSONArray(it)) } })
-        json.put("podcasts", JSONArray().apply { library.podcasts.forEach { p -> put(JSONObject().put("id", p.id).put("url", p.url).put("title", p.title).put("description", p.description).put("artwork", p.artwork).put("hidePlayed", p.hidePlayed).put("refreshedAt", p.refreshedAt).put("error", p.error).put("overrides", JSONObject().put("speed", p.overrides.speed).put("auto", p.overrides.autoDownload).put("delete", p.overrides.deleteFinished).put("order", p.overrides.order?.name))) } })
-        json.put("episodes", JSONArray().apply { library.episodes.forEach { e -> put(JSONObject().put("id", e.id).put("podcast", e.podcastId).put("identity", e.identity).put("title", e.title).put("description", e.description).put("audio", e.audio).put("artwork", e.artwork).put("published", e.published).put("duration", e.duration).put("position", e.position).put("played", e.played).put("file", e.localFile).put("downloadError", e.downloadError)) } })
+        json.put("podcasts", JSONArray().apply { library.podcasts.forEach { p -> put(JSONObject().put("id", p.id).put("url", p.url).put("title", p.title).put("description", p.description).put("artwork", p.artwork).put("hidePlayed", p.hidePlayed).put("refreshedAt", p.refreshedAt).put("refreshAttemptedAt", p.refreshAttemptedAt).put("error", p.error).put("overrides", JSONObject().put("speed", p.overrides.speed).put("auto", p.overrides.autoDownload).put("delete", p.overrides.deleteFinished).put("order", p.overrides.order?.name))) } })
+        json.put("episodes", JSONArray().apply { library.episodes.forEach { e -> put(JSONObject().put("id", e.id).put("podcast", e.podcastId).put("identity", e.identity).put("title", e.title).put("description", e.description).put("audio", e.audio).put("artwork", e.artwork).put("published", e.published).put("duration", e.duration).put("position", e.position).put("played", e.played).put("file", e.localFile).put("downloadError", e.downloadError).put("episodeNumber", e.episodeNumber).put("seasonNumber", e.seasonNumber)) } })
         val stream = file.startWrite()
         try { stream.write(json.toString().toByteArray()); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
     }
@@ -71,8 +86,8 @@ class PodcastRepository(private val context: Context) {
             val json = file.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
             val pref = json.getJSONObject("preferences")
             val preferences = Preferences(pref.optDouble("speed", 1.0).toFloat(), pref.optBoolean("auto"), pref.optBoolean("delete", true), runCatching { EpisodeOrder.valueOf(pref.optString("order")) }.getOrDefault(EpisodeOrder.OLDEST), pref.optBoolean("next", true))
-            val podcasts = json.getJSONArray("podcasts").let { array -> (0 until array.length()).map { i -> val p = array.getJSONObject(i); val o = p.optJSONObject("overrides") ?: JSONObject(); Podcast(p.getString("id"), p.getString("url"), p.getString("title"), p.optString("description"), p.stringOrNull("artwork"), Overrides(if (o.isNull("speed")) null else o.getDouble("speed").toFloat(), if (o.isNull("auto")) null else o.getBoolean("auto"), if (o.isNull("delete")) null else o.getBoolean("delete"), o.stringOrNull("order")?.let { EpisodeOrder.valueOf(it) }), p.optBoolean("hidePlayed", true), p.optLong("refreshedAt"), p.stringOrNull("error")) } }
-            val episodes = json.getJSONArray("episodes").let { array -> (0 until array.length()).map { i -> val e = array.getJSONObject(i); val saved = e.stringOrNull("file")?.takeIf { File(audioDirectory, it).isFile }; Episode(e.getString("id"), e.getString("podcast"), e.getString("identity"), e.getString("title"), e.optString("description"), e.getString("audio"), e.stringOrNull("artwork"), e.optLong("published"), if (e.isNull("duration")) null else e.getLong("duration"), e.optLong("position"), e.optBoolean("played"), saved, e.stringOrNull("downloadError")) } }
+            val podcasts = json.getJSONArray("podcasts").let { array -> (0 until array.length()).map { i -> val p = array.getJSONObject(i); val o = p.optJSONObject("overrides") ?: JSONObject(); Podcast(p.getString("id"), p.getString("url"), p.getString("title"), p.optString("description"), p.stringOrNull("artwork"), Overrides(if (o.isNull("speed")) null else o.getDouble("speed").toFloat(), if (o.isNull("auto")) null else o.getBoolean("auto"), if (o.isNull("delete")) null else o.getBoolean("delete"), o.stringOrNull("order")?.let { EpisodeOrder.valueOf(it) }), p.optBoolean("hidePlayed", true), p.optLong("refreshedAt"), p.stringOrNull("error"), p.optLong("refreshAttemptedAt")) } }
+            val episodes = json.getJSONArray("episodes").let { array -> (0 until array.length()).map { i -> val e = array.getJSONObject(i); val saved = e.stringOrNull("file")?.takeIf { File(audioDirectory, it).isFile }; Episode(e.getString("id"), e.getString("podcast"), e.getString("identity"), e.getString("title"), e.optString("description"), e.getString("audio"), e.stringOrNull("artwork"), e.optLong("published"), if (e.isNull("duration")) null else e.getLong("duration"), e.optLong("position"), e.optBoolean("played"), saved, e.stringOrNull("downloadError"), (e.opt("episodeNumber") as? Number)?.toInt(), (e.opt("seasonNumber") as? Number)?.toInt()) } }
             val pending = json.optJSONArray("pendingDeletes")?.let { array -> (0 until array.length()).map { array.getString(it) } } ?: emptyList()
             val groups = json.optJSONArray("playbackGroups")?.let { array -> (0 until array.length()).map { i -> array.getJSONArray(i).let { group -> (0 until group.length()).map { group.getString(it) } } } }.orEmpty()
             Library(preferences, podcasts, episodes, json.stringOrNull("selected"), pending, groups, json.optBoolean("downloadsExpanded", true))
@@ -93,10 +108,12 @@ class PodcastRepository(private val context: Context) {
         change { mergeFeed(it.copy(podcasts = it.podcasts + podcast), podcast, parsed, System.currentTimeMillis()).library }
         podcast.id
     }
-    suspend fun refresh(id: String, inBackgroundJob: Boolean = false) {
+    suspend fun refresh(id: String, inBackgroundJob: Boolean = false, staleOnly: Boolean = false) {
         synchronized(refreshing) { if (id in refreshing.value) return; refreshing.value += id }
         try {
             val podcast = mutable.value.podcast(id) ?: return
+            if (staleOnly && !podcast.isRefreshDue(System.currentTimeMillis())) return
+            change { library -> library.copy(podcasts = library.podcasts.map { p -> if (p.id == id) p.copy(refreshAttemptedAt = System.currentTimeMillis()) else p }) }
             val parsed = withContext(Dispatchers.IO) { FeedNetwork.fetch(podcast.url) }
             var added = emptyList<String>()
             change { library -> val current = library.podcast(id) ?: return@change library; val result = mergeFeed(library, current, parsed, System.currentTimeMillis()); added = result.newEpisodeIds; result.library }
@@ -113,7 +130,7 @@ class PodcastRepository(private val context: Context) {
         finally { synchronized(refreshing) { refreshing.value -= id } }
     }
     suspend fun refreshAll(staleOnly: Boolean = false, inBackgroundJob: Boolean = false) = coroutineScope {
-        mutable.value.podcasts.filter { !staleOnly || System.currentTimeMillis() - it.refreshedAt > 30 * 60 * 1000 }.map { p -> async { refresh(p.id, inBackgroundJob) } }.awaitAll(); Unit
+        mutable.value.podcasts.map { p -> async { refresh(p.id, inBackgroundJob, staleOnly) } }.awaitAll(); Unit
     }
     suspend fun setOverrides(id: String, changeOverride: (Overrides) -> Overrides) {
         change { it.copy(podcasts = it.podcasts.map { p -> if (p.id == id) p.copy(overrides = changeOverride(p.overrides)) else p }) }; withContext(Dispatchers.Main) { onPreferencesChanged?.invoke() }

@@ -2,6 +2,8 @@ package dev.kalle.podcasts
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
+import org.json.JSONObject
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,13 +26,23 @@ class MainActivity : ComponentActivity() {
     private var generation = 0
     private var attempts = 0
     private var connectionError by mutableStateOf<String?>(null)
+    private var noteRequest by mutableStateOf<PodcastPositionRequest?>(null)
+    private fun readNoteIntent(intent: Intent) {
+        if (intent.action != PodcastNotesWire.OPEN_POSITION) return
+        noteRequest = runCatching {
+            PodcastPositionRequest(requireNotNull(intent.getStringExtra("podcast_id")),
+                PodcastNotesWire.position(JSONObject(requireNotNull(intent.getStringExtra("podcast_position")))))
+        }.getOrNull()
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); readNoteIntent(intent) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readNoteIntent(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0xFF101113.toInt()), navigationBarStyle = SystemBarStyle.dark(0xFF101113.toInt()))
-        setContent { PodcastTheme { PodcastsApp(repository, controller, connectionError) { attempts = 0; connect() } } }
+        setContent { PodcastTheme { PodcastsApp(repository, controller, connectionError, reconnect = { attempts = 0; connect() }, noteRequest = noteRequest, noteHandled = { noteRequest = null; intent.action = Intent.ACTION_MAIN; intent.removeExtra("podcast_position") }) } }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
     }
-    override fun onStart() { super.onStart(); attempts = 0; connect() }
+    override fun onStart() { super.onStart(); repository.appVisible = true; HeadphoneStandbyService.reconcile(this); attempts = 0; connect() }
     private fun connect() {
         val token = ++generation
         future?.let(MediaController::releaseFuture); future = null; controller = null
@@ -55,6 +67,7 @@ class MainActivity : ComponentActivity() {
         if (attempts < 4) lifecycleScope.launch { delay(1500L * attempts.coerceAtLeast(1)); if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && token == generation) connect() }
     }
     override fun onStop() {
+        repository.appVisible = false
         ++generation; controller = null; future?.let(MediaController::releaseFuture); future = null
         super.onStop()
     }

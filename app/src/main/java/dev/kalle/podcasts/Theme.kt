@@ -121,7 +121,7 @@ fun DrawScope.bean(center: Offset, width: Float, degrees: Float, color: Color) {
 
 // ---- Glyphs --------------------------------------------------------------------------------------
 
-enum class Mark { Add, Settings, Back, Collapse, Eye, EyeOff, Download, Close, More, Check, Warning }
+enum class Mark { Add, Settings, Back, Collapse, Eye, EyeOff, Download, Close, More, Check, Warning, Comment, Sleep, Delete }
 
 /** A drawn icon on a 24-unit grid. Bean details where they help, never where they blur the meaning. */
 @Composable fun Glyph(mark: Mark, color: Color = Ink, modifier: Modifier = Modifier) {
@@ -157,6 +157,23 @@ private fun DrawScope.drawGlyph(mark: Mark, color: Color) {
         Mark.Download -> {
             line(12f, 3f, 12f, 14.5f); line(7f, 9.5f, 12f, 14.5f); line(17f, 9.5f, 12f, 14.5f)
             drawPath(Path().apply { moveTo(3.5f * u, 15.5f * u); quadraticTo(12f * u, 24.5f * u, 20.5f * u, 15.5f * u) }, color, style = stroke(2f))
+        }
+        Mark.Comment -> {
+            drawPath(Path().apply { moveTo(6f*u, 4f*u); lineTo(20f*u, 4f*u); quadraticTo(22f*u, 4f*u, 22f*u, 7f*u)
+                lineTo(22f*u, 15f*u); quadraticTo(22f*u, 18f*u, 19f*u, 18f*u); lineTo(10f*u, 18f*u)
+                lineTo(4f*u, 22f*u); lineTo(4f*u, 17f*u); quadraticTo(2f*u, 17f*u, 2f*u, 14f*u)
+                lineTo(2f*u, 7f*u); quadraticTo(2f*u, 4f*u, 6f*u, 4f*u); close() }, color, style = stroke(1.8f))
+            line(7f, 9f, 17f, 9f, 1.6f); line(7f, 13f, 14f, 13f, 1.6f)
+        }
+        Mark.Sleep -> {
+            drawPath(Path().apply { moveTo(17f*u, 3f*u); cubicTo(4f*u, -1f*u, -1f*u, 17f*u, 10f*u, 21f*u)
+                cubicTo(16f*u, 23f*u, 21f*u, 19f*u, 22f*u, 14f*u)
+                cubicTo(13f*u, 18f*u, 8f*u, 7f*u, 17f*u, 3f*u); close() }, color, style = stroke(1.8f))
+        }
+        Mark.Delete -> {
+            line(4f, 6f, 20f, 6f, 1.8f); line(9f, 3f, 15f, 3f, 1.8f)
+            drawPath(Path().apply { moveTo(6f*u, 9f*u); lineTo(7f*u, 21f*u); lineTo(17f*u, 21f*u); lineTo(18f*u, 9f*u) }, color, style = stroke(1.8f))
+            line(10f, 10f, 10.5f, 17.5f, 1.5f); line(14f, 10f, 13.5f, 17.5f, 1.5f)
         }
         Mark.Close -> { line(6f, 6f, 18f, 18f, 2.2f); line(18f, 6f, 6f, 18f, 2.2f) }
         // Three small beans instead of three dots.

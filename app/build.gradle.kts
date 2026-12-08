@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "dev.kalle.podcasts"
     compileSdk = 36
-    defaultConfig { applicationId = "dev.kalle.podcasts"; minSdk = 28; targetSdk = 36; versionCode = 2; versionName = "1.0.0" }
+    defaultConfig { applicationId = "dev.kalle.podcasts"; minSdk = 28; targetSdk = 36; versionCode = 4; versionName = "1.0.2" }
     buildFeatures { compose = true }
     signingConfigs.getByName("debug") { storeFile = rootProject.file(".signing/debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" }
     buildTypes {
@@ -28,8 +28,10 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    implementation("androidx.media3:media3-exoplayer:1.8.1")
-    implementation("androidx.media3:media3-session:1.8.1")
+    implementation("androidx.media3:media3-exoplayer:1.9.4")
+    implementation("androidx.media3:media3-session:1.9.4")
+    implementation("androidx.media3:media3-cast:1.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
