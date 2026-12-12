@@ -46,7 +46,7 @@ class HeadphoneStandbyService : Service() {
                 runCatching { pending.get() }.onSuccess { controller = it; attempts = 0 }.onFailure {
                     connection = null
                     if (attempts < 4) handler.postDelayed({ connectPlayer() }, 1500)
-                    else repository.headphoneResumeError.value = "Could not keep headphone controls ready. Retry in Buds settings."
+                    else repository.headphoneResumeError.value = uiText("Could not keep headphone controls ready. Retry in Buds settings.", "Det gick inte att hålla hörlurskontrollerna redo. Försök igen i inställningarna för Buds.")
                 }
             }
         }, ContextCompat.getMainExecutor(this))
@@ -55,14 +55,15 @@ class HeadphoneStandbyService : Service() {
         if (audio.isMusicActive && !repository.ownsAudio) otherMediaWasActive = true
     }
     private val resume = Runnable {
+        HeadphoneTrace.record(this, "standby.armRequest headphones=${headphones().size} music=${audio.isMusicActive} mode=${audio.mode}")
         if (repository.headphoneResumeEnabled.value && headphones().isNotEmpty() &&
             !audio.isMusicActive && audio.mode == AudioManager.MODE_NORMAL) {
             try {
                 startForegroundService(Intent(this, PlaybackService::class.java).setAction(PlaybackService.HEADPHONE_RESUME))
             } catch (_: IllegalStateException) {
-                repository.headphoneResumeError.value = "Android refused headphone playback. Open Buds and press Play."
+                repository.headphoneResumeError.value = uiText("Android refused headphone playback. Open Buds and press Play.", "Android tillät inte uppspelning i hörlurar. Öppna Buds och tryck på Spela upp.")
             } catch (_: SecurityException) {
-                repository.headphoneResumeError.value = "Android refused headphone playback. Review Buds in Android app settings."
+                repository.headphoneResumeError.value = uiText("Android refused headphone playback. Review Buds in Android app settings.", "Android tillät inte uppspelning i hörlurar. Kontrollera Buds i Androids appinställningar.")
             }
         }
     }
@@ -70,11 +71,13 @@ class HeadphoneStandbyService : Service() {
     private val callback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             val current = headphones()
+            if (current != known) HeadphoneTrace.record(this@HeadphoneStandbyService, "standby.outputs old=${known.size} new=${current.size}")
             if ((current - known).isNotEmpty()) { handler.removeCallbacks(resume); handler.postDelayed(resume, 1000) }
             known = current
         }
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             known = headphones()
+            HeadphoneTrace.record(this@HeadphoneStandbyService, "standby.outputs remaining=${known.size}")
             if (known.isEmpty()) handler.removeCallbacks(resume)
         }
     }
@@ -97,17 +100,17 @@ class HeadphoneStandbyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { repository.setHeadphoneResume(false); stopSelf(); return START_NOT_STICKY }
         if (!repository.headphoneResumeEnabled.value) { stopSelf(); return START_NOT_STICKY }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Headphone standby", NotificationManager.IMPORTANCE_LOW))
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, uiText("Headphone standby", "Vänteläge för hörlurar"), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 0, Intent(this, HeadphoneStandbyService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_podcasts)
-            .setContentTitle("Ready for headphone Play").setContentText("Buds stays paused until you press Play")
-            .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Turn off", stop).build()
+            .setContentTitle(uiText("Ready for headphone Play", "Redo för uppspelning via hörlurar")).setContentText(uiText("Buds stays paused until you press Play", "Buds är pausat tills du trycker på Spela upp"))
+            .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, uiText("Turn off", "Stäng av"), stop).build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(603, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(603, notification)
-        } catch (_: IllegalStateException) { repository.headphoneResumeError.value = "Android refused headphone standby. Retry in Buds settings."; stopSelf(); return START_NOT_STICKY }
-        catch (_: SecurityException) { repository.headphoneResumeError.value = "Android refused headphone standby. Review Buds in Android app settings."; stopSelf(); return START_NOT_STICKY }
+        } catch (_: IllegalStateException) { repository.headphoneResumeError.value = uiText("Android refused headphone standby. Retry in Buds settings.", "Android tillät inte vänteläge för hörlurar. Försök igen i inställningarna för Buds."); stopSelf(); return START_NOT_STICKY }
+        catch (_: SecurityException) { repository.headphoneResumeError.value = uiText("Android refused headphone standby. Review Buds in Android app settings.", "Android tillät inte vänteläge för hörlurar. Kontrollera Buds i Androids appinställningar."); stopSelf(); return START_NOT_STICKY }
         repository.headphoneResumeError.value = null
         attempts = 0; connectPlayer()
         if (!registered) {
@@ -137,8 +140,8 @@ class HeadphoneStandbyService : Service() {
         fun reconcile(context: Context) {
             if (!context.repository.headphoneResumeEnabled.value) { context.stopService(Intent(context, HeadphoneStandbyService::class.java)); return }
             try { context.startForegroundService(Intent(context, HeadphoneStandbyService::class.java)) }
-            catch (_: IllegalStateException) { context.repository.headphoneResumeError.value = "Android refused headphone standby. Retry in Buds settings." }
-            catch (_: SecurityException) { context.repository.headphoneResumeError.value = "Android refused headphone standby. Review Buds in Android app settings." }
+            catch (_: IllegalStateException) { context.repository.headphoneResumeError.value = uiText("Android refused headphone standby. Retry in Buds settings.", "Android tillät inte vänteläge för hörlurar. Försök igen i inställningarna för Buds.") }
+            catch (_: SecurityException) { context.repository.headphoneResumeError.value = uiText("Android refused headphone standby. Review Buds in Android app settings.", "Android tillät inte vänteläge för hörlurar. Kontrollera Buds i Androids appinställningar.") }
         }
     }
 }

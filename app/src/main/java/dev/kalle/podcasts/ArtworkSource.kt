@@ -13,7 +13,7 @@ object ArtworkSource {
             checkActive()
             val count = input.read(buffer)
             if (count < 0) break
-            require(output.size() + count <= MAX_BYTES) { "This cover image is larger than 16 MB." }
+            require(output.size() + count <= MAX_BYTES) { uiText("This cover image is larger than 16 MB.", "Omslagsbilden är större än 16 MB.") }
             output.write(buffer, 0, count)
         }
         return output.toByteArray()

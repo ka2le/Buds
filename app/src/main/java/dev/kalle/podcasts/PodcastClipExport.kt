@@ -31,7 +31,7 @@ internal fun clipNoteBody(text: String, window: ClipWindow): String = if (window
 internal fun podcastClipWindow(positionMs: Long, durationMs: Long? = null): ClipWindow {
     val start = (positionMs - 10_000).coerceAtLeast(0)
     val end = (positionMs + 60_000).coerceAtMost(durationMs?.takeIf { it > 0 } ?: Long.MAX_VALUE)
-    require(end > start) { "No audio is available around this note" }
+    require(end > start) { uiText("No audio is available around this note", "Det finns inget ljud vid den här anteckningen") }
     return ClipWindow(start, end)
 }
 
@@ -49,8 +49,8 @@ internal object PodcastClipExport {
         var success = false
         val deadline = SystemClock.elapsedRealtime() + 180_000
         fun health() {
-            check(!cancelled() && !Thread.currentThread().isInterrupted) { "Audio clip cancelled" }
-            check(SystemClock.elapsedRealtime() < deadline) { "Audio clip export took too long. Retry when the episode is downloaded." }
+            check(!cancelled() && !Thread.currentThread().isInterrupted) { uiText("Audio clip cancelled", "Ljudklippet avbröts") }
+            check(SystemClock.elapsedRealtime() < deadline) { uiText("Audio clip export took too long. Retry when the episode is downloaded.", "Exporten av ljudklippet tog för lång tid. Försök igen när avsnittet har hämtats.") }
         }
         val encoded = MediaCodec.BufferInfo()
         fun drain(wait: Long = 0) {
@@ -82,7 +82,7 @@ internal object PodcastClipExport {
             if (source.startsWith("http://") || source.startsWith("https://")) extractor.setDataSource(source, mapOf("User-Agent" to "Buds/1.0"))
             else extractor.setDataSource(source)
             val audio = (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                ?: error("This episode has no supported audio track")
+                ?: error(uiText("This episode has no supported audio track", "Avsnittet saknar ljudspår som stöds"))
             val format = extractor.getTrackFormat(audio)
             extractor.selectTrack(audio)
             val startUs = window.startMs * 1000; val endUs = window.endMs * 1000
@@ -115,11 +115,11 @@ internal object PodcastClipExport {
                 if (!decodedDone) {
                     val slot = decode.dequeueOutputBuffer(info, 10_000)
                     if (slot == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        check(encoder == null) { "The episode changed audio format inside this clip" }
+                        check(encoder == null) { uiText("The episode changed audio format inside this clip", "Avsnittet byter ljudformat mitt i klippet") }
                         val raw = decode.outputFormat
                         sampleRate = raw.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = raw.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         pcmEncoding = if (raw.containsKey(MediaFormat.KEY_PCM_ENCODING)) raw.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                        require(channels in 1..2 && pcmEncoding in setOf(AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_PCM_FLOAT)) { "This episode's audio layout is not supported for clips" }
+                        require(channels in 1..2 && pcmEncoding in setOf(AudioFormat.ENCODING_PCM_16BIT, AudioFormat.ENCODING_PCM_FLOAT)) { uiText("This episode's audio layout is not supported for clips", "Avsnittets ljudformat stöds inte för klipp") }
                         val encode = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
                         encoder = encode
                         encode.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
@@ -130,7 +130,7 @@ internal object PodcastClipExport {
                         encode.start()
                     } else if (slot >= 0) {
                         if (info.size > 0) {
-                            val encode = requireNotNull(encoder) { "Decoder supplied audio before its format" }
+                            val encode = requireNotNull(encoder) { uiText("Decoder supplied audio before its format", "Avkodaren levererade ljud före formatet") }
                             val raw = requireNotNull(decode.getOutputBuffer(slot)).duplicate().order(ByteOrder.nativeOrder())
                             val sourceBytes = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
                             val frames = info.size / (sourceBytes * channels)
@@ -160,7 +160,7 @@ internal object PodcastClipExport {
                     }
                 }
                 if (decodedDone && !encoderEos) {
-                    require(queuedFrames > 0) { "No audio is available around this note" }
+                    require(queuedFrames > 0) { uiText("No audio is available around this note", "Det finns inget ljud vid den här anteckningen") }
                     val encode = requireNotNull(encoder)
                     val input = encode.dequeueInputBuffer(10_000)
                     if (input >= 0) { encode.queueInputBuffer(input, 0, 0, queuedFrames * 1_000_000 / sampleRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); encoderEos = true }
@@ -173,7 +173,7 @@ internal object PodcastClipExport {
             val end = MediaCodec.BufferInfo().apply { set(0, 0, encodedEndUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
             muxer!!.writeSampleData(track, java.nio.ByteBuffer.allocate(0), end)
             muxer!!.stop(); muxerStarted = false
-            check(output.length() > 0) { "The audio clip is empty" }
+            check(output.length() > 0) { uiText("The audio clip is empty", "Ljudklippet är tomt") }
             success = true
         } finally {
             runCatching { decoder?.stop() }; decoder?.release()

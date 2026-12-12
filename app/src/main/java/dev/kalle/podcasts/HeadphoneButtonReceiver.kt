@@ -12,6 +12,7 @@ class HeadphoneButtonReceiver : MediaButtonReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent == null) return
         val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        HeadphoneTrace.record(context, "receiver key=${event?.keyCode} action=${event?.action} repeat=${event?.repeatCount}")
         // Media3 1.8.1 handles headset-hook taps through an active framework session, but its
         // service-start path only handles PLAY_PAUSE. Preserve timing, repeats and key action.
         val normalized = if (event?.keyCode == KeyEvent.KEYCODE_HEADSETHOOK) {

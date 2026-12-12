@@ -51,7 +51,7 @@ internal class PodcastCastMediaItemConverter(private val repo: PodcastRepository
     private val delegate = DefaultMediaItemConverter()
     override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
         val episode = repo.library.value.episode(mediaItem.mediaId)
-            ?: throw IllegalArgumentException("This audio is only available on the phone")
+            ?: throw IllegalArgumentException(uiText("This audio is only available on the phone", "Ljudet finns bara på telefonen"))
         val remote = mediaItem.buildUpon().setUri(episode.audio)
             .setMimeType(castAudioMimeType(episode.audio)).build()
         return delegate.toMediaQueueItem(remote)

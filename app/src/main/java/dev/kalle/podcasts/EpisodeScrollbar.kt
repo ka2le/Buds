@@ -66,10 +66,10 @@ import kotlin.math.roundToInt
     DisposableEffect(requests) { onDispose { requests.close() } }
     @Suppress("DEPRECATION")
     TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text("Scroll episodes") } }, state = tooltip) {
+        tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text(uiText("Scroll episodes", "Bläddra bland avsnitt")) } }, state = tooltip) {
         Box(modifier.width(32.dp).padding(vertical = 12.dp).onSizeChanged { height = it.height }
             .semantics {
-                contentDescription = "Scroll episodes"
+                contentDescription = uiText("Scroll episodes", "Bläddra bland avsnitt")
                 progressBarRangeInfo = ProgressBarRangeInfo(shownFraction, 0f..1f)
                 setProgress { seek(it); true }
             }

@@ -236,7 +236,7 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
 }
 
 /** Play/Pause: an orange pod outline with a solid symbol. Sized by [size]; the touch target follows. */
-@Composable fun PlayPause(playing: Boolean, size: Dp, modifier: Modifier = Modifier, busy: Boolean = false, label: String = if (playing) "Pause" else "Play", onClick: () -> Unit) {
+@Composable fun PlayPause(playing: Boolean, size: Dp, modifier: Modifier = Modifier, busy: Boolean = false, label: String = if (playing) uiText("Pause", "Pausa") else uiText("Play", "Spela upp"), onClick: () -> Unit) {
     val phase = rememberPhase(busy)
     Box(modifier.size(size).clip(pod(size * .38f, size * .11f)).clickable(onClickLabel = label, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -277,7 +277,7 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
 
 /** Skip back or forward: a circling arrow with the seconds inside, so the number is the label. */
 @Composable fun SkipButton(seconds: Int, forward: Boolean, modifier: Modifier = Modifier, size: Dp = 56.dp, color: Color = Ink, onClick: () -> Unit) {
-    val label = "${if (forward) "Forward" else "Back"} $seconds seconds"
+    val label = (if (AppLanguage.swedish) "${if (forward) "Framåt" else "Bakåt"} $seconds sekunder" else "${if (forward) "Forward" else "Back"} $seconds seconds")
     Box(modifier.size(size).clip(PodMedium).clickable(onClickLabel = label, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size * .72f)) {
             val u = this.size.minDimension / 24f

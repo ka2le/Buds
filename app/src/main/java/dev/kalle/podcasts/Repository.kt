@@ -22,6 +22,7 @@ class PodcastsApplication : Application() {
     lateinit var repository: PodcastRepository
     override fun onCreate() {
         super.onCreate()
+        AppLanguage.load(this)
         repository = PodcastRepository(this)
         PodcastNotesClient.get(this).resumeClips()
         getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(601, ComponentName(this, RefreshJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6 * 60 * 60 * 1000L).build())
@@ -50,6 +51,8 @@ class PodcastRepository(private val context: Context) {
     private val file = AtomicFile(File(context.filesDir, "library.json"))
     val audioDirectory = File(context.filesDir, "audio").apply { mkdirs() }
     val storageError = MutableStateFlow<String?>(null)
+    private var readBlocked = false
+    private var recoveryCopy: File? = null
     private val mutable = MutableStateFlow(load())
     init { audioDirectory.listFiles()?.filter { it.extension == "part" }?.forEach { it.delete() } }
     val library: StateFlow<Library> = mutable
@@ -66,7 +69,7 @@ class PodcastRepository(private val context: Context) {
     val sleepTimer = MutableStateFlow(SleepTimerState())
     var changeSleepTimer: ((SleepTimerState) -> Unit)? = null
     private val subscribing = Mutex()
-    suspend fun change(block: (Library) -> Library) = withContext(Dispatchers.IO) { mutex.withLock { val next = block(mutable.value); persist(next); mutable.value = next } }
+    suspend fun change(block: (Library) -> Library) = withContext(Dispatchers.IO) { mutex.withLock { if (readBlocked) return@withLock; val next = block(mutable.value); persist(next); mutable.value = next } }
     private fun persist(library: Library) {
         val json = JSONObject().put("version", 1).put("preferences", preferencesJson(library.preferences)).put("selected", library.selectedEpisode).put("pendingDeletes", JSONArray(library.pendingDeletes)).put("downloadsExpanded", library.downloadsExpanded)
         json.put("playbackGroups", JSONArray().apply { library.playbackLayout().forEach { put(JSONArray(it)) } })
@@ -76,7 +79,6 @@ class PodcastRepository(private val context: Context) {
         try { stream.write(json.toString().toByteArray()); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
     }
     suspend fun retryStorageRead() {
-        storageError.value = null
         mutex.withLock { mutable.value = load() }
     }
     private fun preferencesJson(p: Preferences) = JSONObject().put("speed", p.speed).put("auto", p.autoDownload).put("delete", p.deleteFinished).put("order", p.order.name).put("next", p.playNext)
@@ -91,11 +93,16 @@ class PodcastRepository(private val context: Context) {
             val pending = json.optJSONArray("pendingDeletes")?.let { array -> (0 until array.length()).map { array.getString(it) } } ?: emptyList()
             val groups = json.optJSONArray("playbackGroups")?.let { array -> (0 until array.length()).map { i -> array.getJSONArray(i).let { group -> (0 until group.length()).map { group.getString(it) } } } }.orEmpty()
             Library(preferences, podcasts, episodes, json.stringOrNull("selected"), pending, groups, json.optBoolean("downloadsExpanded", true))
+        }.onSuccess {
+            readBlocked = false
+            recoveryCopy = null
+            storageError.value = null
         }.getOrElse { error ->
-            if (file.baseFile.exists()) {
+            if (readBlocked || file.baseFile.exists() || File(file.baseFile.path + ".bak").exists() || error !is java.io.FileNotFoundException) {
+                readBlocked = true
                 val backup = File(context.filesDir, "library-recovery-${System.currentTimeMillis()}.json")
-                runCatching { file.baseFile.copyTo(backup) }
-                storageError.value = "Could not read the saved library. Original preserved as ${backup.name}. ${error.message.orEmpty().take(100)}"
+                if (recoveryCopy == null) recoveryCopy = runCatching { file.baseFile.copyTo(backup) }.getOrNull()
+                storageError.value = (if (AppLanguage.swedish) "Det gick inte att läsa det sparade biblioteket. Inga ändringar sparas just nu.${recoveryCopy?.let { " Återställningskopia: ${it.name}." }.orEmpty()} ${error.message.orEmpty().take(100)}" else "Could not read the saved library. Writes are paused.${recoveryCopy?.let { " Recovery copy: ${it.name}." }.orEmpty()} ${error.message.orEmpty().take(100)}")
             }
             Library()
         }
@@ -126,7 +133,7 @@ class PodcastRepository(private val context: Context) {
                     } else requestDownload(e)
                 }
             }
-        } catch (e: Exception) { if (e is CancellationException) throw e; change { it.copy(podcasts = it.podcasts.map { p -> if (p.id == id) p.copy(error = e.message ?: "Could not refresh this podcast.") else p }) } }
+        } catch (e: Exception) { if (e is CancellationException) throw e; change { it.copy(podcasts = it.podcasts.map { p -> if (p.id == id) p.copy(error = e.message ?: uiText("Could not refresh this podcast.", "Det gick inte att uppdatera podden.")) else p }) } }
         finally { synchronized(refreshing) { refreshing.value -= id } }
     }
     suspend fun refreshAll(staleOnly: Boolean = false, inBackgroundJob: Boolean = false) = coroutineScope {
@@ -145,7 +152,7 @@ class PodcastRepository(private val context: Context) {
     suspend fun savePosition(id: String, position: Long, duration: Long?) = change { it.copy(episodes = it.episodes.map { e -> if (e.id == id) e.copy(position = position.coerceAtLeast(0), duration = duration?.takeIf { d -> d > 0 } ?: e.duration) else e }) }
     fun requestDownload(id: String) {
         try { ContextCompat.startForegroundService(context, Intent(context, AudioDownloadService::class.java).putExtra("episode", id)) }
-        catch (e: Exception) { scope.launch { downloadError(id, "Download could not start. Open Podcasts and retry. ${e.message.orEmpty().take(80)}") } }
+        catch (e: Exception) { scope.launch { downloadError(id, (if (AppLanguage.swedish) "Hämtningen kunde inte starta. Öppna Buds och försök igen. ${e.message.orEmpty().take(80)}" else "Download could not start. Open Podcasts and retry. ${e.message.orEmpty().take(80)}")) } }
     }
     fun download(id: String, finished: () -> Unit) {
         synchronized(downloadJobs) {
@@ -159,20 +166,20 @@ class PodcastRepository(private val context: Context) {
                     synchronized(downloads) { downloads.value = downloads.value + (id to DownloadProgress()) }
                     connection = FeedNetwork.connection(episode.audio)
                     val source = connection!!
-                    require(source.responseCode in 200..299) { "Audio server returned HTTP ${source.responseCode}." }
+                    require(source.responseCode in 200..299) { (if (AppLanguage.swedish) "Ljudservern svarade med HTTP ${source.responseCode}." else "Audio server returned HTTP ${source.responseCode}.") }
                     val total = source.contentLengthLong
                     val type = source.contentType.orEmpty()
-                    require(!type.contains("text/html")) { "The audio URL returned a web page." }
+                    require(!type.contains("text/html")) { uiText("The audio URL returned a web page.", "Ljudadressen ledde till en webbsida.") }
                     var count = 0L
                     var lastUpdate = 0L
                     source.inputStream.use { input -> partial.outputStream().use { output -> val buffer = ByteArray(64 * 1024); while (true) { ensureActive(); val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n); count += n; if (System.currentTimeMillis() - lastUpdate > 200) { synchronized(downloads) { downloads.value = downloads.value + (id to DownloadProgress(count, total)) }; lastUpdate = System.currentTimeMillis() } } } }
-                    require(count > 0 && (total <= 0 || count == total)) { "The audio download was incomplete." }
+                    require(count > 0 && (total <= 0 || count == total)) { uiText("The audio download was incomplete.", "Hela ljudfilen kunde inte hämtas.") }
                     ensureActive()
                     val destination = File(audioDirectory, "$id.audio")
-                    check(partial.renameTo(destination)) { "Could not store downloaded audio." }
+                    check(partial.renameTo(destination)) { uiText("Could not store downloaded audio.", "Det gick inte att spara ljudfilen.") }
                     change { it.copy(episodes = it.episodes.map { e -> if (e.id == id) e.copy(localFile = destination.name, downloadError = null) else e }) }
                 } catch (e: Exception) {
-                    if (e !is CancellationException) downloadError(id, e.message ?: "Download failed. Retry.")
+                    if (e !is CancellationException) downloadError(id, e.message ?: uiText("Download failed. Retry.", "Hämtningen misslyckades. Försök igen."))
                 } finally {
                     connection?.disconnect(); partial.delete()
                     synchronized(downloads) { downloads.value = downloads.value - id }
@@ -215,9 +222,32 @@ class PodcastRepository(private val context: Context) {
     /** Downloading or playing a played episode means it is wanted again: show it as unplayed, from the start. */
     suspend fun prepareToListen(id: String) { if (mutable.value.episode(id)?.played == true) setPlayed(id, false) }
     suspend fun downloadToListen(id: String) { prepareToListen(id); requestDownload(id) }
-    suspend fun markSelected(ids: Set<String>, played: Boolean) {
-        change { it.markSelected(ids, played) }
-        if (played) ids.forEach { deleteIfFinished(it) }
+    class BulkUndo(val played: Boolean, val before: Map<String, Pair<Boolean, Long>>)
+    val bulkUndo = MutableStateFlow<BulkUndo?>(null)
+    suspend fun markSelected(ids: Set<String>, played: Boolean, allowCleanup: Boolean = false) {
+        val cleanup = mutex.withLock {
+            if (readBlocked) return
+            val library = mutable.value
+            val selected = library.episodes.filter { it.id in ids }
+            val deletes = selected.filter { allowCleanup && played && it.localFile != null && library.effective(it.podcastId).deleteFinished }.map { it.id }
+            val changed = selected.filter { it.played != played || !played && it.position != 0L }
+            val next = library.markSelected(ids, played)
+            persist(next)
+            mutable.value = next
+            bulkUndo.value = if (deletes.isEmpty() && changed.isNotEmpty())
+                BulkUndo(played, changed.associate { it.id to (it.played to it.position) }) else null
+            deletes
+        }
+        cleanup.forEach { deleteIfFinished(it) }
+    }
+    suspend fun restoreBulk(action: BulkUndo) = change { library ->
+        if (bulkUndo.value !== action) return@change library
+        bulkUndo.value = null
+        library.copy(episodes = library.episodes.map { episode ->
+            val before = action.before[episode.id]
+            if (before == null || episode.played != action.played) episode
+            else episode.copy(played = before.first, position = if (!action.played && episode.position == 0L) before.second else episode.position)
+        })
     }
     suspend fun deleteSelectedDownloads(ids: Set<String>) {
         ids.forEach { cancelDownload(it) }
@@ -225,9 +255,8 @@ class PodcastRepository(private val context: Context) {
         ids.forEach { id -> if (mutable.value.episode(id)?.localFile != null) deleteDownload(id) }
     }
     /** One write for the whole podcast, then delete-finished for its downloads. */
-    suspend fun markAll(id: String, played: Boolean) {
-        change { it.copy(episodes = it.episodes.map { e -> if (e.podcastId == id) e.copy(played = played, position = if (!played) 0 else e.position) else e }) }
-        if (played) mutable.value.episodes.filter { it.podcastId == id && it.localFile != null }.forEach { deleteIfFinished(it.id) }
+    suspend fun markAll(id: String, played: Boolean, allowCleanup: Boolean = false) {
+        markSelected(mutable.value.episodes.filter { it.podcastId == id }.map { it.id }.toSet(), played, allowCleanup)
     }
     suspend fun unsubscribe(id: String) {
         val episodes = mutable.value.episodes.filter { it.podcastId == id }

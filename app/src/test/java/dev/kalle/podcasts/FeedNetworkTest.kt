@@ -1,68 +1,94 @@
 package dev.kalle.podcasts
 
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import org.junit.Assert.*
 import org.junit.Test
 
 class FeedNetworkTest {
-    private fun server(test: (MockWebServer, String) -> Unit) {
-        val server = MockWebServer()
-        server.start()
-        try { test(server, server.url("/").toString().removeSuffix("/")) }
-        finally { server.shutdown() }
+    private data class Reply(val status: Int = 200, val location: String? = null, val body: String = "")
+    private fun server(reply: (String, Map<String, String>) -> Reply, test: (String) -> Unit) {
+        val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
+        val failure = AtomicReference<Throwable>()
+        val worker = thread(isDaemon = true) {
+            try {
+                while (!server.isClosed) server.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val reader = socket.getInputStream().bufferedReader()
+                    val path = reader.readLine().split(' ')[1]
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
+                    }
+                    val response = reply(path, headers)
+                    val body = response.body.toByteArray()
+                    val head = "HTTP/1.1 ${response.status} Test\r\nConnection: close\r\nContent-Length: ${body.size}\r\n" +
+                        (response.location?.let { "Location: $it\r\n" } ?: "") + "\r\n"
+                    socket.getOutputStream().apply { write(head.toByteArray()); write(body); flush() }
+                }
+            } catch (e: Exception) { if (!server.isClosed) failure.set(e) }
+        }
+        try { test("http://127.0.0.1:${server.localPort}") }
+        finally { server.close(); worker.join(2000) }
+        failure.get()?.let { throw AssertionError("Fixture server failed", it) }
     }
 
-    @Test fun followsPodcastTrackingChainAndRelativeDestinations() = server { server, base ->
+    @Test fun followsPodcastTrackingChainAndRelativeDestinations() {
         val statuses = listOf(301, 302, 303, 307, 308, 302, 302, 302)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val step = request.path!!.removePrefix("/").toInt()
-                return if (step < statuses.size) MockResponse().setResponseCode(statuses[step]).addHeader("Location", "${step + 1}")
-                else MockResponse().setResponseCode(200).setBody("audio")
-            }
+        val agent = AtomicReference<String>()
+        server({ path, headers ->
+            agent.set(headers["user-agent"])
+            val step = path.removePrefix("/").toInt()
+            if (step < statuses.size) {
+                Reply(statuses[step], "${step + 1}")
+            } else Reply(body = "audio")
+        }) { base ->
+            val connection = FeedNetwork.connection("$base/0")
+            try {
+                assertEquals(200, connection.responseCode)
+                assertEquals("audio", connection.inputStream.bufferedReader().use { it.readText() })
+                assertEquals("Buds/1.0.0 (Android RSS reader)", agent.get())
+            } finally { connection.disconnect() }
         }
-        val connection = FeedNetwork.connection("$base/0")
-        try {
-            assertEquals(200, connection.responseCode)
-            assertEquals("audio", connection.inputStream.bufferedReader().use { it.readText() })
-            repeat(statuses.size + 1) { assertEquals("Buds/1.0.0 (Android RSS reader)", server.takeRequest().getHeader("User-Agent")) }
-        } finally { connection.disconnect() }
     }
 
-    @Test fun stopsAnActualRedirectLoop() = server { server, base ->
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(302)
-                .addHeader("Location", if (request.path == "/a") "/b" else "/a")
+    @Test fun stopsAnActualRedirectLoop() {
+        val requests = AtomicInteger()
+        server({ path, _ ->
+            requests.incrementAndGet()
+            Reply(302, if (path == "/a") "/b" else "/a")
+        }) { base ->
+            val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/a") }
+            assertTrue(error.message.orEmpty().contains("loop"))
+            assertEquals(2, requests.get())
         }
-        val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/a") }
-        assertTrue(error.message.orEmpty().contains("loop"))
-        assertEquals(2, server.requestCount)
     }
 
-    @Test fun boundsRedirectsEvenWhenEveryDestinationIsDifferent() = server { server, base ->
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val step = request.path!!.removePrefix("/").toInt()
-                return MockResponse().setResponseCode(302).addHeader("Location", "/${step + 1}")
-            }
+    @Test fun boundsRedirectsEvenWhenEveryDestinationIsDifferent() {
+        val requests = AtomicInteger()
+        server({ path, _ ->
+            requests.incrementAndGet()
+            Reply(302, "/${path.removePrefix("/").toInt() + 1}")
+        }) { base ->
+            val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/0") }
+            assertTrue(error.message.orEmpty().contains("Too many redirects"))
+            assertEquals(FeedNetwork.MAX_REDIRECTS + 1, requests.get())
         }
-        val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/0") }
-        assertTrue(error.message.orEmpty().contains("Too many redirects"))
-        assertEquals(FeedNetwork.MAX_REDIRECTS + 1, server.requestCount)
     }
 
-    @Test fun distinguishesMissingDestinationAndPreservesHttpErrors() = server { server, base ->
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(if (request.path == "/missing") 302 else 429)
+    @Test fun distinguishesMissingDestinationAndPreservesHttpErrors() {
+        server({ path, _ -> Reply(if (path == "/missing") 302 else 429) }) { base ->
+            val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/missing") }
+            assertTrue(error.message.orEmpty().contains("without a destination"))
+            val connection = FeedNetwork.connection("$base/blocked")
+            try { assertEquals(429, connection.responseCode) }
+            finally { connection.disconnect() }
         }
-        val error = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.connection("$base/missing") }
-        assertTrue(error.message.orEmpty().contains("without a destination"))
-        val connection = FeedNetwork.connection("$base/blocked")
-        try { assertEquals(429, connection.responseCode) }
-        finally { connection.disconnect() }
     }
 
     @Test fun acceptsLargePublisherCoverAndStillBoundsUnknownLengthImages() {

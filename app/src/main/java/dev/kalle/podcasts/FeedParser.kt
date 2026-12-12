@@ -29,20 +29,20 @@ object FeedParser {
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
         }
-        require(!bytes.toString(Charsets.UTF_8).replace("\u0000", "").contains("<!DOCTYPE", true)) { "Feeds with a document type are not supported." }
+        require(!bytes.toString(Charsets.UTF_8).replace("\u0000", "").contains("<!DOCTYPE", true)) { uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.") }
         val builder = factory.newDocumentBuilder().apply { setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) } }
         val document = builder.parse(ByteArrayInputStream(bytes))
-        require(document.doctype == null) { "Feeds with a document type are not supported." }
+        require(document.doctype == null) { uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.") }
         val root = document.documentElement
         val atom = (root.localName ?: root.tagName).equals("feed", true)
         val channel = if (atom) root else root.first("channel")
-        require(channel != null && (atom || root.tagName.equals("rss", true))) { "This URL is not an RSS or Atom feed." }
-        val title = cleanText(channel.text("title")).ifBlank { "Untitled podcast" }
+        require(channel != null && (atom || root.tagName.equals("rss", true))) { uiText("This URL is not an RSS or Atom feed.", "Adressen leder inte till ett RSS- eller Atomflöde.") }
+        val title = cleanText(channel.text("title")).ifBlank { uiText("Untitled podcast", "Podd utan titel") }
         val entries = channel.children(if (atom) "entry" else "item")
         val episodes = entries.mapNotNull { entry ->
             val enclosure = if (atom) entry.children("link").firstOrNull { it.getAttribute("rel") == "enclosure" && (it.getAttribute("type").startsWith("audio/") || it.getAttribute("type").isBlank() || it.getAttribute("type") == "application/octet-stream") } else entry.children("enclosure").firstOrNull { it.getAttribute("type").startsWith("audio/") || it.getAttribute("type").isBlank() || it.getAttribute("type") == "application/octet-stream" }
             val audio = resolve(baseUrl, enclosure?.getAttribute(if (atom) "href" else "url")) ?: return@mapNotNull null
-            val episodeTitle = cleanText(entry.text("title")).ifBlank { "Untitled episode" }
+            val episodeTitle = cleanText(entry.text("title")).ifBlank { uiText("Untitled episode", "Avsnitt utan titel") }
             val published = parseDate(entry.text("pubDate", "published", "updated", "date"))
             val identity = entry.text("guid", "id").ifBlank { audio }
             ParsedEpisode(identity, episodeTitle, cleanText(entry.text("encoded", "description", "content", "summary")), audio, artwork(entry, baseUrl), published, parseDuration(entry.text("duration")), entry.text("episode").toIntOrNull()?.takeIf { it >= 0 }, entry.text("season").toIntOrNull()?.takeIf { it >= 0 })
@@ -74,15 +74,15 @@ object FeedNetwork {
     const val MAX_FEED_BYTES = 8 * 1024 * 1024
     const val MAX_REDIRECTS = 20
     fun validatedUrl(raw: String): String {
-        val uri = runCatching { URI(raw.trim()) }.getOrElse { throw IllegalArgumentException("Enter a complete http or https RSS URL.") }
-        require((uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()) { "Enter a complete http or https RSS URL." }
+        val uri = runCatching { URI(raw.trim()) }.getOrElse { throw IllegalArgumentException(uiText("Enter a complete http or https RSS URL.", "Ange en fullständig RSS-adress med http eller https.")) }
+        require((uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()) { uiText("Enter a complete http or https RSS URL.", "Ange en fullständig RSS-adress med http eller https.") }
         return uri.normalize().toString().substringBefore('#')
     }
     fun connection(url: String): HttpURLConnection {
         var current = validatedUrl(url)
         val visited = mutableSetOf<String>()
         repeat(MAX_REDIRECTS + 1) { redirect ->
-            require(visited.add(current)) { "The server returned a redirect loop." }
+            require(visited.add(current)) { uiText("The server returned a redirect loop.", "Servern omdirigerade i en slinga.") }
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000; readTimeout = 20000; instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "Buds/1.0.0 (Android RSS reader)")
@@ -91,24 +91,24 @@ object FeedNetwork {
             if (status !in listOf(301, 302, 303, 307, 308)) return connection
             val location = connection.getHeaderField("Location")
             connection.disconnect()
-            require(!location.isNullOrBlank()) { "The server redirected without a destination URL." }
-            require(redirect < MAX_REDIRECTS) { "Too many redirects (more than $MAX_REDIRECTS)." }
+            require(!location.isNullOrBlank()) { uiText("The server redirected without a destination URL.", "Servern omdirigerade utan att ange en ny adress.") }
+            require(redirect < MAX_REDIRECTS) { (if (AppLanguage.swedish) "För många omdirigeringar (fler än $MAX_REDIRECTS)." else "Too many redirects (more than $MAX_REDIRECTS).") }
             current = validatedUrl(URI(current).resolve(location).toString())
         }
-        error("Too many redirects.")
+        error(uiText("Too many redirects.", "För många omdirigeringar."))
     }
     fun fetch(url: String): ParsedFeed {
         val connection = connection(url)
         try {
-            require(connection.responseCode in 200..299) { "Feed server returned HTTP ${connection.responseCode}." }
-            require(connection.contentLengthLong <= MAX_FEED_BYTES) { "This feed is larger than 8 MB." }
+            require(connection.responseCode in 200..299) { (if (AppLanguage.swedish) "Flödets server svarade med HTTP ${connection.responseCode}." else "Feed server returned HTTP ${connection.responseCode}.") }
+            require(connection.contentLengthLong <= MAX_FEED_BYTES) { uiText("This feed is larger than 8 MB.", "Flödet är större än 8 MB.") }
             val bytes = connection.inputStream.use { stream ->
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
-                while (true) { val count = stream.read(buffer); if (count < 0) break; require(output.size() + count <= MAX_FEED_BYTES) { "This feed is larger than 8 MB." }; output.write(buffer, 0, count) }
+                while (true) { val count = stream.read(buffer); if (count < 0) break; require(output.size() + count <= MAX_FEED_BYTES) { uiText("This feed is larger than 8 MB.", "Flödet är större än 8 MB.") }; output.write(buffer, 0, count) }
                 output.toByteArray()
             }
-            return try { FeedParser.parse(bytes, connection.url.toString()) } catch (e: Exception) { throw IllegalArgumentException("Could not read this RSS or Atom feed. ${e.message?.take(120).orEmpty()}", e) }
+            return try { FeedParser.parse(bytes, connection.url.toString()) } catch (e: Exception) { throw IllegalArgumentException((if (AppLanguage.swedish) "Det gick inte att läsa RSS- eller Atomflödet. ${e.message?.take(120).orEmpty()}" else "Could not read this RSS or Atom feed. ${e.message?.take(120).orEmpty()}"), e) }
         } finally { connection.disconnect() }
     }
 }

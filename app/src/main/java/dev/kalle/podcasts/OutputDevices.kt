@@ -35,7 +35,7 @@ internal class OutputDevices(private val context: Context) {
     var error by mutableStateOf<String?>(null)
     var level by mutableStateOf<AudioOutputLevel?>(null)
         private set
-    val castMessage get() = if (casts == null) "Cast is unavailable on this device" else "No Cast devices found"
+    val castMessage get() = if (casts == null) uiText("Cast is unavailable on this device", "Cast är inte tillgängligt på den här enheten") else uiText("No Cast devices found", "Inga Cast-enheter hittades")
 
     private val volumeReceiver = object : BroadcastReceiver() { override fun onReceive(context: Context, intent: Intent) = refresh() }
     private val castVolume = object : Cast.Listener() { override fun onVolumeChanged() = refresh() }
@@ -51,7 +51,7 @@ internal class OutputDevices(private val context: Context) {
     private val transferCallback = object : MediaRouter2.TransferCallback() {
         override fun onTransfer(oldController: MediaRouter2.RoutingController, newController: MediaRouter2.RoutingController) { error = null; refresh() }
         override fun onTransferFailure(route: MediaRoute2Info) {
-            if (pending == "local:${route.id}") fail("Could not switch to ${route.name}. Tap the device to retry.")
+            if (pending == "local:${route.id}") fail((if (AppLanguage.swedish) "Det gick inte att byta till ${route.name}. Tryck på enheten för att försöka igen." else "Could not switch to ${route.name}. Tap the device to retry."))
             refresh()
         }
     }
@@ -67,8 +67,8 @@ internal class OutputDevices(private val context: Context) {
         override fun onSessionStarted(session: CastSession, sessionId: String) { error = null; observeCastVolume(); refresh() }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) { error = null; observeCastVolume(); refresh() }
         override fun onSessionEnded(session: CastSession, error: Int) { observeCastVolume(); refresh() }
-        override fun onSessionStartFailed(session: CastSession, error: Int) { fail("Could not connect to that Cast device. Tap it to retry."); refresh() }
-        override fun onSessionResumeFailed(session: CastSession, error: Int) { fail("The Cast connection was lost. Choose an output to reconnect."); refresh() }
+        override fun onSessionStartFailed(session: CastSession, error: Int) { fail(uiText("Could not connect to that Cast device. Tap it to retry.", "Det gick inte att ansluta till Cast-enheten. Tryck på den för att försöka igen.")); refresh() }
+        override fun onSessionResumeFailed(session: CastSession, error: Int) { fail(uiText("The Cast connection was lost. Choose an output to reconnect.", "Anslutningen till Cast bröts. Välj en ljudutgång för att ansluta igen.")); refresh() }
         override fun onSessionSuspended(session: CastSession, reason: Int) = refresh()
     }
 
@@ -87,7 +87,7 @@ internal class OutputDevices(private val context: Context) {
                 observeCastVolume()
             }
             refresh()
-        } catch (_: RuntimeException) { error = "Audio outputs could not load. Close and reopen this menu to retry." }
+        } catch (_: RuntimeException) { error = uiText("Audio outputs could not load. Close and reopen this menu to retry.", "Det gick inte att läsa in ljudutgångarna. Stäng och öppna menyn igen.") }
     }
 
     fun stop() {
@@ -135,7 +135,7 @@ internal class OutputDevices(private val context: Context) {
         }
         // Available system Bluetooth routes include connected, inactive devices whose routing
         // connectionState is DISCONNECTED. Filtering by that flag would hide valid choices.
-        choices = routes.map { route -> AudioOutputChoice("local:${route.id}", if (isPhone(route)) "This phone" else route.name.toString(),
+        choices = routes.map { route -> AudioOutputChoice("local:${route.id}", if (isPhone(route)) uiText("This phone", "Den här telefonen") else route.name.toString(),
                 route.id in selectedIds, if (isPhone(route)) AudioOutputGroup.PHONE else AudioOutputGroup.CONNECTED, bluetooth = isBluetooth(route)) } +
             castRoutes.map { AudioOutputChoice("cast:${it.id}", it.name, casting && it.isSelected, AudioOutputGroup.CAST) }
         if (pending != null && choices.any { it.id == pending && it.selected }) { pending = null; error = null }
@@ -149,18 +149,18 @@ internal class OutputDevices(private val context: Context) {
         pending = id
         try {
             if (id.startsWith("cast:")) {
-                val route = castRoutes.firstOrNull { "cast:${it.id}" == id } ?: return fail("That Cast device is no longer available.")
+                val route = castRoutes.firstOrNull { "cast:${it.id}" == id } ?: return fail(uiText("That Cast device is no longer available.", "Cast-enheten är inte längre tillgänglig."))
                 route.select()
             } else {
-                val route = routes.firstOrNull { "local:${it.id}" == id } ?: return fail("That device disconnected. Choose another output.")
+                val route = routes.firstOrNull { "local:${it.id}" == id } ?: return fail(uiText("That device disconnected. Choose another output.", "Enheten kopplades från. Välj en annan ljudutgång."))
                 if (casts?.sessionManager?.currentCastSession != null) {
-                    returnFromCast(casts, { router.transferTo(route) }, { fail("Could not return playback to the phone. Try again.") })
+                    returnFromCast(casts, { router.transferTo(route) }, { fail(uiText("Could not return playback to the phone. Try again.", "Det gick inte att flytta tillbaka uppspelningen till telefonen. Försök igen.")) })
                 } else router.transferTo(route)
             }
-        } catch (_: RuntimeException) { fail("Could not change audio output. Tap the device to retry.") }
+        } catch (_: RuntimeException) { fail(uiText("Could not change audio output. Tap the device to retry.", "Det gick inte att byta ljudutgång. Tryck på enheten för att försöka igen.")) }
     }
 
-    fun timedOut(id: String) { if (pending == id) fail("The device did not respond. Tap it to retry.") }
+    fun timedOut(id: String) { if (pending == id) fail(uiText("The device did not respond. Tap it to retry.", "Enheten svarade inte. Tryck på den för att försöka igen.")) }
     private fun fail(message: String) { pending = null; error = message }
     fun changeVolume(value: Int) {
         try {
@@ -168,6 +168,6 @@ internal class OutputDevices(private val context: Context) {
             if (session?.isConnected == true) session.volume = value.coerceIn(0, 100) / 100.0
             else audio.setStreamVolume(AudioManager.STREAM_MUSIC, value.coerceIn(0, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
             refresh()
-        } catch (_: Exception) { error = "Could not change volume. Try again." }
+        } catch (_: Exception) { error = uiText("Could not change volume. Try again.", "Det gick inte att ändra volymen. Försök igen.") }
     }
 }

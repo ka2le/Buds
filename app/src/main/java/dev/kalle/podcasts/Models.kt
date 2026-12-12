@@ -82,13 +82,24 @@ fun shouldDeleteFinished(episode: Episode, effective: Preferences) = episode.pla
 /** "Today", "3 days", "2 weeks", "5 months", "2 years". */
 fun age(published: Long, now: Long = System.currentTimeMillis()): String {
     val days = (now - published).coerceAtLeast(0) / 86400000
+    if (AppLanguage.swedish) {
+        fun amount(count: Long, singular: String, plural: String) =
+            "$count ${if (count == 1L) singular else plural}"
+        return when {
+            days == 0L -> "I dag"
+            days < 7 -> amount(days, "dag", "dagar")
+            days < 30 -> amount(days / 7, "vecka", "veckor")
+            days < 365 -> amount(days / 30, "månad", "månader")
+            else -> "${days / 365} år"
+        }
+    }
     fun units(count: Long, unit: String) = "$count $unit${if (count == 1L) "" else "s"}"
-    return when { days == 0L -> "Today"; days < 7 -> units(days, "day"); days < 30 -> units(days / 7, "week"); days < 365 -> units(days / 30, "month"); else -> units(days / 365, "year") }
+    return when { days == 0L -> uiText("Today", "I dag"); days < 7 -> units(days, "day"); days < 30 -> units(days / 7, "week"); days < 365 -> units(days / 30, "month"); else -> units(days / 365, "year") }
 }
 /** Compact age for the right edge of a row: "Today", "3d", "2w", "5mo", "2y". */
 fun shortAge(published: Long, now: Long = System.currentTimeMillis()): String {
     val days = (now - published).coerceAtLeast(0) / 86400000
-    return when { days == 0L -> "Today"; days < 7 -> "${days}d"; days < 30 -> "${days / 7}w"; days < 365 -> "${days / 30}mo"; else -> "${days / 365}y" }
+    return when { days == 0L -> uiText("Today", "I dag"); days < 7 -> "${days}d"; days < 30 -> (if (AppLanguage.swedish) "${days / 7}v" else "${days / 7}w"); days < 365 -> (if (AppLanguage.swedish) "${days / 30} mån" else "${days / 30}mo"); else -> (if (AppLanguage.swedish) "${days / 365} år" else "${days / 365}y") }
 }
 /** Listening length: "42 min", "1 h 05". Rounded up so a 20 s remainder never reads as 0 min. */
 fun length(milliseconds: Long): String {
@@ -101,4 +112,4 @@ fun clock(milliseconds: Long): String {
     return if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec % 3600 / 60, sec % 60) else "%d:%02d".format(sec / 60, sec % 60)
 }
 /** 1.25×, 1×, 0.8× */
-fun speedLabel(speed: Float) = "%.2f".format(java.util.Locale.US, speed).trimEnd('0').trimEnd('.') + "×"
+fun speedLabel(speed: Float) = "%.2f".format(AppLanguage.locale, speed).trimEnd('0').trimEnd('.', ',') + "×"

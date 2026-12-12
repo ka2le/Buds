@@ -62,7 +62,7 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
 @Composable internal fun ColumnScope.AudioOutputContent(
     choices: List<AudioOutputChoice>, pending: String?, level: AudioOutputLevel?,
     bluetooth: () -> Unit, select: (String) -> Unit, volume: (Int) -> Unit,
-    castMessage: String = "No Cast devices found", error: String? = null,
+    castMessage: String = uiText("No Cast devices found", "Inga Cast-enheter hittades"), error: String? = null,
     permission: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     DropdownMenuItem(text = { Text("Bluetooth", color = Ink, fontSize = 16.sp) }, onClick = bluetooth,
@@ -71,12 +71,12 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
     OutputDivider()
     Column(Modifier.selectableGroup()) {
         val phone = choices.filter { it.group == AudioOutputGroup.PHONE }
-        if (phone.isEmpty()) OutputMessage("Phone speaker unavailable")
+        if (phone.isEmpty()) OutputMessage(uiText("Phone speaker unavailable", "Telefonens högtalare är inte tillgänglig"))
         AudioOutputRows(phone, pending, select, level, volume)
         OutputDivider()
         val connected = choices.filter { it.group == AudioOutputGroup.CONNECTED }
         if (permission != null) permission()
-        else if (connected.isEmpty()) OutputMessage("No connected Bluetooth devices")
+        else if (connected.isEmpty()) OutputMessage(uiText("No connected Bluetooth devices", "Inga Bluetooth-enheter är anslutna"))
         AudioOutputRows(connected, pending, select, level, volume)
         OutputDivider()
         val casts = choices.filter { it.group == AudioOutputGroup.CAST }
@@ -98,7 +98,7 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
             .selectable(selected = choice.selected, enabled = pending == null, role = Role.RadioButton, onClick = { select(choice.id) })
             .semantics {
-                if (pending != null) stateDescription = if (pending == choice.id) "Connecting" else "Waiting for output change"
+                if (pending != null) stateDescription = if (pending == choice.id) uiText("Connecting", "Ansluter") else uiText("Waiting for output change", "Väntar på byte av ljudutgång")
                 if (pending == choice.id) liveRegion = LiveRegionMode.Polite
             }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(when (choice.group) { AudioOutputGroup.PHONE -> Icons.Outlined.Smartphone; AudioOutputGroup.CONNECTED -> if (choice.bluetooth) Icons.Outlined.Bluetooth else Icons.Outlined.Speaker; AudioOutputGroup.CAST -> Icons.Outlined.Cast },
@@ -144,12 +144,12 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
     AudioOutputContent(outputs.choices, pending, outputs.level,
         bluetooth = {
             if (openBluetoothSettings(context)) dismiss()
-            else outputs.error = "Bluetooth settings could not open. Try again."
+            else outputs.error = uiText("Bluetooth settings could not open. Try again.", "Det gick inte att öppna Bluetooth-inställningarna. Försök igen.")
         }, select = outputs::select, volume = outputs::changeVolume, castMessage = outputs.castMessage, error = outputs.error,
         permission = if (permission) null else {
             {
-                OutputMessage("Allow nearby devices to choose connected headphones.")
-                MenuItem(if (canAskAgain) "Allow nearby devices" else "Nearby device permission") {
+                OutputMessage(uiText("Allow nearby devices to choose connected headphones.", "Tillåt enheter i närheten för att välja anslutna hörlurar."))
+                MenuItem(if (canAskAgain) uiText("Allow nearby devices", "Tillåt enheter i närheten") else uiText("Nearby device permission", "Behörighet för enheter i närheten")) {
                     if (canAskAgain) launcher.launch(OutputPermissions)
                     else {
                         dismiss()
@@ -160,7 +160,7 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
         })
 }
 
-@Composable internal fun AudioOutputVolume(volume: Int, maximum: Int, routeKey: String, change: (Int) -> Unit, name: String = "Audio output") {
+@Composable internal fun AudioOutputVolume(volume: Int, maximum: Int, routeKey: String, change: (Int) -> Unit, name: String = uiText("Audio output", "Ljudutgång")) {
     var preview by remember(routeKey) { mutableStateOf<Float?>(null) }
     val colors = SliderDefaults.colors(thumbColor = Ink, activeTrackColor = Orange, inactiveTrackColor = Hairline,
         activeTickColor = Orange, inactiveTickColor = Hairline)
@@ -168,7 +168,7 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
         steps = (maximum - 1).coerceAtLeast(0),
         onValueChangeFinished = { preview?.let { change(it.roundToInt()) }; preview = null },
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp).heightIn(min = 48.dp)
-            .semantics { contentDescription = "$name volume" }, colors = colors,
+            .semantics { contentDescription = (if (AppLanguage.swedish) "Volym för $name" else "$name volume") }, colors = colors,
         thumb = { Box(Modifier.size(width = 6.dp, height = 26.dp).background(Ink, RoundedCornerShape(3.dp))) },
         track = { SliderDefaults.Track(it, Modifier.height(5.dp), colors = colors, thumbTrackGapSize = 0.dp, drawStopIndicator = {}) })
 }

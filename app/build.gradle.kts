@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "dev.kalle.podcasts"
     compileSdk = 36
-    defaultConfig { applicationId = "dev.kalle.podcasts"; minSdk = 28; targetSdk = 36; versionCode = 4; versionName = "1.0.2" }
+    defaultConfig { applicationId = "dev.kalle.podcasts"; minSdk = 28; targetSdk = 36; versionCode = 5; versionName = "1.0.3"; testInstrumentationRunner = "dev.kalle.podcasts.ListeningChecks" }
     buildFeatures { compose = true }
     signingConfigs.getByName("debug") { storeFile = rootProject.file(".signing/debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" }
     buildTypes {

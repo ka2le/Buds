@@ -7,7 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,7 +40,7 @@ import kotlinx.coroutines.launch
     val defaults = library.preferences
     val effective = if (podcast == null) defaults else library.effective(podcast.id)
     val custom = podcast?.overrides ?: Overrides()
-    var pendingOrder by remember { mutableStateOf<EpisodeOrder?>(null) }
+    var pendingOrder by rememberSaveable { mutableStateOf<EpisodeOrder?>(null) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
     var confirmMarkAll by remember { mutableStateOf(false) }
     val episodes = library.episodes.filter { it.podcastId == podcastId }
@@ -55,121 +59,156 @@ import kotlinx.coroutines.launch
             Buds()
             Spacer(Modifier.width(4.dp))
             if (podcast != null) Artwork(podcast.artwork, podcast.title, Modifier.padding(end = 10.dp).size(34.dp), PodSmall)
-            Text(podcast?.title ?: "Settings", Modifier.weight(1f).padding(end = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Tool(Mark.Settings, "Close settings", onClick = close)
+            Text(podcast?.title ?: uiText("Settings", "Inställningar"), Modifier.weight(1f).padding(end = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tool(Mark.Settings, uiText("Close settings", "Stäng inställningar"), onClick = close)
         }
-        LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 28.dp)) {
+        LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 28.dp)) {
+            item("playback-header") { SettingsHeading(uiText("Playback", "Uppspelning"), Icons.Outlined.PlayCircle) }
             item("speed") {
-                SettingLabel("Playback speed", if (custom.speed != null) speedLabel(defaults.speed) else null) { overrides { it.copy(speed = null) } }
+                SettingLabel(uiText("Playback speed", "Uppspelningshastighet"), if (custom.speed != null) speedLabel(defaults.speed) else null) { overrides { it.copy(speed = null) } }
                 SpeedControl(effective.speed, { value -> if (podcast == null) prefs { it.copy(speed = value) } else overrides { it.copy(speed = value) } }, Modifier.padding(bottom = 6.dp))
             }
+            item("order") {
+                SettingSwitch(uiText("Newest first", "Nyast först"), effective.order == EpisodeOrder.NEWEST,
+                    if (custom.order != null) onOff(defaults.order == EpisodeOrder.NEWEST) else null,
+                    { overrides { it.copy(order = null) } }) { newest ->
+                    val order = if (newest) EpisodeOrder.NEWEST else EpisodeOrder.OLDEST
+                    when {
+                        podcast != null -> overrides { it.copy(order = order) }
+                        library.podcasts.any { it.overrides.order != null } -> pendingOrder = order
+                        else -> repo.scope.launch { repo.changeOrder(order, false) }
+                    }
+                }
+            }
+            if (podcast == null) item("next") {
+                SettingSwitch(uiText("Autoplay next", "Spela nästa automatiskt"), defaults.playNext, null, {}) { value -> prefs { it.copy(playNext = value) } }
+            }
+            if (podcast == null) item("headphones") {
+                SettingSwitch(uiText("Headphone Play", "Spela via hörlurar"), headphoneResume, null, {}, accessory = {
+                    Box {
+                        @Suppress("DEPRECATION")
+                        TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text(uiText("About headphone Play", "Om uppspelning via hörlurar")) } }, state = rememberTooltipState()) {
+                            IconButton({ headphoneHelp = !headphoneHelp }, Modifier.semantics { stateDescription = if (headphoneHelp) uiText("Expanded", "Utfälld") else uiText("Collapsed", "Hopfälld") }) {
+                                Icon(Icons.Outlined.Info, uiText("About headphone Play", "Om uppspelning via hörlurar"), tint = Muted)
+                            }
+                        }
+                        DropdownMenu(headphoneHelp, { headphoneHelp = false }, shape = PodMedium, containerColor = Raised) {
+                            Text(uiText("A brief silent clip makes Buds ready for the headphone Play button when headphones connect, or other media stops while they’re connected. Your podcast stays paused. Active media is left alone. Android keeps a silent standby notification while this is on.", "Ett kort tyst ljud gör Buds redo för hörlurarnas uppspelningsknapp när hörlurarna ansluts eller när andra medier stannar medan hörlurarna är anslutna. Podden förblir pausad. Pågående uppspelning påverkas inte. Android visar en tyst avisering så länge vänteläget är på."),
+                                Modifier.widthIn(max = 288.dp).padding(horizontal = 16.dp, vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
+                }, change = repo::setHeadphoneResume)
+                headphoneError?.let { message ->
+                    Text(message, color = Danger, fontSize = 14.sp)
+                    Row {
+                        TextButton(repo::retryHeadphoneResume) { Text(uiText("Retry", "Försök igen"), color = Orange) }
+                        if (message.hasAndroidSettingsAction()) TextButton({
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:${context.packageName}")))
+                        }) { Text(uiText("App settings", "Appinställningar"), color = Orange) }
+                    }
+                }
+            }
+            item("downloads-header") { SettingsHeading(uiText("Downloads", "Hämtningar")) { Glyph(Mark.Download, Muted, Modifier.size(20.dp)) } }
             item("auto") {
-                SettingSwitch("Download new episodes", effective.autoDownload, if (custom.autoDownload != null) onOff(defaults.autoDownload) else null, { overrides { it.copy(autoDownload = null) } }) { value ->
+                SettingSwitch(uiText("Download new episodes", "Hämta nya avsnitt"), effective.autoDownload, if (custom.autoDownload != null) onOff(defaults.autoDownload) else null, { overrides { it.copy(autoDownload = null) } }) { value ->
                     if (podcast == null) prefs { it.copy(autoDownload = value) } else overrides { it.copy(autoDownload = value) }
                 }
             }
             item("delete") {
-                SettingSwitch("Delete episodes when finished", effective.deleteFinished, if (custom.deleteFinished != null) onOff(defaults.deleteFinished) else null, { overrides { it.copy(deleteFinished = null) } }) { value ->
+                SettingSwitch(uiText("Delete after playback", "Ta bort efter uppspelning"), effective.deleteFinished, if (custom.deleteFinished != null) onOff(defaults.deleteFinished) else null, { overrides { it.copy(deleteFinished = null) } }) { value ->
                     if (podcast == null) prefs { it.copy(deleteFinished = value) } else overrides { it.copy(deleteFinished = value) }
                 }
             }
-            if (podcast == null) item("next") {
-                SettingSwitch("Play the next download when an episode ends", defaults.playNext, null, {}) { value -> prefs { it.copy(playNext = value) } }
-            }
-            if (podcast == null) item("headphones") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SettingSwitch("Use Buds for headphone Play", headphoneResume, null, {}, repo::setHeadphoneResume) }
-                    Box {
-                        @Suppress("DEPRECATION")
-                        TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                            tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text("About headphone Play") } }, state = rememberTooltipState()) {
-                            IconButton({ headphoneHelp = !headphoneHelp }, Modifier.semantics { stateDescription = if (headphoneHelp) "Expanded" else "Collapsed" }) {
-                                Icon(Icons.Outlined.Info, "About headphone Play", tint = Muted)
-                            }
-                        }
-                        DropdownMenu(headphoneHelp, { headphoneHelp = false }, shape = PodMedium, containerColor = Raised) {
-                            Text("A brief silent clip makes Buds ready for the headphone Play button when headphones connect, or other media stops while they’re connected. Your podcast stays paused. Active media is left alone. Android keeps a silent standby notification while this is on.",
-                                Modifier.widthIn(max = 288.dp).padding(horizontal = 16.dp, vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
-                        }
+            item("groups") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = openGroups)
+                    .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(22.dp), tint = Orange)
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(uiText("Playback groups", "Uppspelningsgrupper"), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        if (podcast != null) Text(uiText("All podcasts", "Alla poddar"), color = Muted, fontSize = 13.sp)
                     }
-                }
-                headphoneError?.let { message ->
-                    Text(message, color = Danger, fontSize = 14.sp)
-                    Row {
-                        TextButton(repo::retryHeadphoneResume) { Text("Retry", color = Orange) }
-                        if (message.contains("Android app settings")) TextButton({
-                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse("package:${context.packageName}")))
-                        }) { Text("App settings", color = Orange) }
-                    }
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Orange)
                 }
             }
-            item("groups") { ActionRow("Playback groups", navigation = true, onClick = openGroups) }
-            item("order") {
-                SettingLabel("Episode order", if (custom.order != null) orderLabel(defaults.order) else null) { overrides { it.copy(order = null) } }
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-                    EpisodeOrder.entries.forEachIndexed { index, order ->
-                        SegmentedButton(selected = effective.order == order, onClick = {
-                            if (effective.order == order) return@SegmentedButton
-                            if (podcast != null) overrides { it.copy(order = order) }
-                            else if (library.podcasts.any { it.overrides.order != null }) pendingOrder = order else repo.scope.launch { repo.changeOrder(order, false) }
-                        }, shape = SegmentedButtonDefaults.itemShape(index, 2, PodMedium), icon = {},
-                            colors = SegmentedButtonDefaults.colors(activeContainerColor = Orange.copy(alpha = .16f), activeContentColor = Orange, activeBorderColor = Orange.copy(alpha = .7f), inactiveContainerColor = Background, inactiveContentColor = Ink, inactiveBorderColor = Hairline),
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text(orderLabel(order), fontSize = 15.sp, fontWeight = FontWeight.Medium) }
-                    }
-                }
-            }
+            if (podcast == null) item("app-language") { LanguageChoice() }
             if (podcast != null) {
-                item("actions-header") {
-                    Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Episodes", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        GroupRule(Modifier.padding(start = 10.dp).weight(1f).height(8.dp))
-                    }
-                }
-                item("mark-all-played") { ActionRow("Mark all played") { if (removedByMarkAll > 0) confirmMarkAll = true else repo.scope.launch { repo.markAll(podcast.id, true) } } }
-                item("mark-all-unplayed") { ActionRow("Mark all unplayed") { repo.scope.launch { repo.markAll(podcast.id, false) } } }
-                item("unsubscribe") { ActionRow("Unsubscribe", danger = true) { if (downloads > 0) confirmUnsubscribe = true else unsubscribe(podcast) } }
+                item("actions-header") { SettingsHeading(uiText("Episodes", "Avsnitt"), Icons.AutoMirrored.Outlined.List) }
+                item("mark-all-played") { ActionRow(uiText("Mark all played", "Markera alla som spelade")) { if (removedByMarkAll > 0) confirmMarkAll = true else repo.scope.launch { repo.markAll(podcast.id, true) } } }
+                item("mark-all-unplayed") { ActionRow(uiText("Mark all unplayed", "Markera alla som ospelade")) { repo.scope.launch { repo.markAll(podcast.id, false) } } }
+                item("subscription-header") { SettingsHeading(uiText("Subscription", "Prenumeration"), Icons.Outlined.RssFeed) }
                 item("url") { FeedUrl(podcast.url) }
+                item("unsubscribe") { ActionRow(uiText("Unsubscribe", "Avsluta prenumeration"), danger = true) { if (downloads > 0) confirmUnsubscribe = true else unsubscribe(podcast) } }
             }
         }
     }
-    pendingOrder?.let { order -> AlertDialog(onDismissRequest = { pendingOrder = null }, title = { Text("Update custom orders too?") }, text = { Text("Some podcasts use their own episode order.") }, confirmButton = { TextButton({ pendingOrder = null; repo.scope.launch { repo.changeOrder(order, true) } }) { Text("Update all", color = Orange) } }, dismissButton = { TextButton({ pendingOrder = null; repo.scope.launch { repo.changeOrder(order, false) } }) { Text("Keep custom", color = Ink) } }) }
-    if (confirmMarkAll && podcast != null) AlertDialog(onDismissRequest = { confirmMarkAll = false }, title = { Text("Mark all played?") }, text = { Text("This also deletes $removedByMarkAll downloaded ${if (removedByMarkAll == 1) "episode" else "episodes"}.") },
-        confirmButton = { TextButton({ confirmMarkAll = false; repo.scope.launch { repo.markAll(podcast.id, true) } }) { Text("Mark played", color = Danger) } }, dismissButton = { TextButton({ confirmMarkAll = false }) { Text("Cancel", color = Ink) } })
-    if (confirmUnsubscribe && podcast != null) AlertDialog(onDismissRequest = { confirmUnsubscribe = false }, title = { Text("Unsubscribe from ${podcast.title}?") }, text = { Text("This also deletes $downloads downloaded ${if (downloads == 1) "episode" else "episodes"}.") },
-        confirmButton = { TextButton({ confirmUnsubscribe = false; unsubscribe(podcast) }) { Text("Unsubscribe", color = Danger) } }, dismissButton = { TextButton({ confirmUnsubscribe = false }) { Text("Cancel", color = Ink) } })
+    pendingOrder?.let { order ->
+        fun applyOrder(clearCustom: Boolean) {
+            pendingOrder = null
+            repo.scope.launch { repo.changeOrder(order, clearCustom) }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingOrder = null },
+            title = { Text(uiText("Update custom orders too?", "Även uppdatera egna sorteringar?")) },
+            text = { Text((if (AppLanguage.swedish) "Ny standard blir ${if (order == EpisodeOrder.NEWEST) "nyast" else "äldst"} först." else "The new default will be ${if (order == EpisodeOrder.NEWEST) "newest" else "oldest"} first.")) },
+            confirmButton = { TextButton({ applyOrder(true) }) { Text(uiText("Update all", "Uppdatera alla"), color = Orange) } },
+            dismissButton = {
+                TextButton({ pendingOrder = null }) { Text(uiText("Cancel", "Avbryt"), color = Ink) }
+                TextButton({ applyOrder(false) }) { Text(uiText("Keep custom", "Behåll egna"), color = Ink) }
+            }
+        )
+    }
+    if (confirmMarkAll && podcast != null) AlertDialog(onDismissRequest = { confirmMarkAll = false }, title = { Text(uiText("Mark all played?", "Markera alla som spelade?")) }, text = { Text((if (AppLanguage.swedish) "Då tas även ${if (removedByMarkAll == 1) "ett hämtat avsnitt" else "$removedByMarkAll hämtade avsnitt"} bort." else "This also deletes $removedByMarkAll downloaded ${if (removedByMarkAll == 1) "episode" else "episodes"}.")) },
+        confirmButton = { TextButton({ confirmMarkAll = false; repo.scope.launch { repo.markAll(podcast.id, true, allowCleanup = true) } }) { Text(uiText("Mark played", "Markera som spelat"), color = Danger) } }, dismissButton = { TextButton({ confirmMarkAll = false }) { Text(uiText("Cancel", "Avbryt"), color = Ink) } })
+    if (confirmUnsubscribe && podcast != null) AlertDialog(onDismissRequest = { confirmUnsubscribe = false }, title = { Text((if (AppLanguage.swedish) "Avsluta prenumerationen på ${podcast.title}?" else "Unsubscribe from ${podcast.title}?")) }, text = { Text((if (AppLanguage.swedish) "Då tas även ${if (downloads == 1) "ett hämtat avsnitt" else "$downloads hämtade avsnitt"} bort." else "This also deletes $downloads downloaded ${if (downloads == 1) "episode" else "episodes"}.")) },
+        confirmButton = { TextButton({ confirmUnsubscribe = false; unsubscribe(podcast) }) { Text(uiText("Unsubscribe", "Avsluta prenumeration"), color = Danger) } }, dismissButton = { TextButton({ confirmUnsubscribe = false }) { Text(uiText("Cancel", "Avbryt"), color = Ink) } })
 }
 
-private fun onOff(value: Boolean) = if (value) "On" else "Off"
-private fun orderLabel(order: EpisodeOrder) = if (order == EpisodeOrder.OLDEST) "Oldest first" else "Newest first"
+private fun onOff(value: Boolean) = if (value) uiText("On", "På") else uiText("Off", "Av")
+
+@Composable private fun SettingsHeading(title: String, icon: ImageVector) {
+    SettingsHeading(title) { Icon(icon, null, Modifier.size(20.dp), tint = Muted) }
+}
+
+@Composable private fun SettingsHeading(title: String, icon: @Composable () -> Unit) {
+    Row(Modifier.padding(top = 12.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically) {
+        icon()
+        Text(title, Modifier.padding(start = 8.dp), color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        GroupRule(Modifier.padding(start = 10.dp).weight(1f).height(8.dp))
+    }
+}
 
 /** A setting's name; when customised, "Use default (value)" sits right beside it. */
 @Composable private fun SettingLabel(text: String, defaultValue: String?, reset: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    FlowRow(Modifier.fillMaxWidth().heightIn(min = 44.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         if (defaultValue != null) UseDefault(text, defaultValue, reset)
     }
 }
 
 @Composable private fun UseDefault(setting: String, defaultValue: String, reset: () -> Unit) {
-    TextButton(reset, shape = PodSmall, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.semantics { contentDescription = "Use default for $setting, $defaultValue" }) {
-        Text("Use default ($defaultValue)", color = Orange, fontSize = 13.sp)
+    TextButton(reset, shape = PodSmall, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.semantics { contentDescription = (if (AppLanguage.swedish) "Använd standardvärdet för $setting, $defaultValue" else "Use default for $setting, $defaultValue") }) {
+        Text((if (AppLanguage.swedish) "Använd standard ($defaultValue)" else "Use default ($defaultValue)"), color = Orange, fontSize = 13.sp)
     }
 }
 
 /** The whole row toggles. */
-@Composable private fun SettingSwitch(text: String, checked: Boolean, defaultValue: String?, reset: () -> Unit, change: (Boolean) -> Unit) {
+@Composable private fun SettingSwitch(text: String, checked: Boolean, defaultValue: String?, reset: () -> Unit, accessory: @Composable (() -> Unit)? = null, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).toggleable(checked, role = Role.Switch, onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp, top = if (defaultValue != null) 10.dp else 0.dp)) {
             Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
             if (defaultValue != null) UseDefault(text, defaultValue, reset)
         }
+        accessory?.invoke()
         Switch(checked, null, colors = SwitchDefaults.colors(checkedThumbColor = Chrome, checkedTrackColor = Orange, checkedBorderColor = Orange, uncheckedThumbColor = Muted, uncheckedTrackColor = Raised, uncheckedBorderColor = Hairline))
     }
 }
 
-@Composable private fun ActionRow(text: String, danger: Boolean = false, navigation: Boolean = false, onClick: () -> Unit) {
-    Text(text, Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp), color = if (danger) Danger else if (navigation) Orange else Ink, fontSize = 16.sp)
+@Composable private fun ActionRow(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    Text(text, Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp), color = if (danger) Danger else Ink, fontSize = 16.sp)
 }
 
 /** The feed address, for when a feed misbehaves or is to be shared. Tap copies it. */
@@ -177,8 +216,8 @@ private fun orderLabel(order: EpisodeOrder) = if (order == EpisodeOrder.OLDEST) 
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp).clickable(onClickLabel = "Copy feed URL") { clipboard.setText(AnnotatedString(url)); copied = true }.padding(vertical = 8.dp)) {
-        Text(if (copied) "Copied" else "Feed URL", color = if (copied) Orange else Muted, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = uiText("Copy feed URL", "Kopiera flödesadress")) { clipboard.setText(AnnotatedString(url)); copied = true }.padding(vertical = 8.dp)) {
+        Text(if (copied) uiText("Copied", "Kopierad") else uiText("Feed URL", "Flödesadress"), color = if (copied) Orange else Muted, fontSize = 13.sp)
         Text(url, color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
     private fun retryConnection(token: Int) {
-        connectionError = "Player connection interrupted."
+        connectionError = uiText("Player connection interrupted.", "Anslutningen till spelaren bröts.")
         if (attempts < 4) lifecycleScope.launch { delay(1500L * attempts.coerceAtLeast(1)); if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && token == generation) connect() }
     }
     override fun onStop() {

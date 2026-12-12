@@ -9,7 +9,9 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.content.Intent
 import android.os.IBinder
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -50,6 +52,8 @@ class PlaybackService : MediaSessionService() {
     }
     override fun onCreate() {
         super.onCreate()
+        HeadphoneTrace.replay(this)
+        HeadphoneTrace.record(this, "service.create")
         // Headset, notification and lock-screen skips match the app's −15 / +30 buttons.
         val localPlayer = ExoPlayer.Builder(this).setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(30_000).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
@@ -62,18 +66,27 @@ class PlaybackService : MediaSessionService() {
         val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // Notification and lock screen show −15 / +30 beside Play; headset next/previous skip the same amounts.
         val buttons = listOf(
-            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back 15 seconds").setSlots(CommandButton.SLOT_BACK).build(),
-            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Forward 30 seconds").setSlots(CommandButton.SLOT_FORWARD).build(),
+            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName(uiText("Back 15 seconds", "Bakåt 15 sekunder")).setSlots(CommandButton.SLOT_BACK).build(),
+            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName(uiText("Forward 30 seconds", "Framåt 30 sekunder")).setSlots(CommandButton.SLOT_FORWARD).build(),
         )
-        session = MediaSession.Builder(this, SkippingPlayer(player, listeningGate))
+        session = MediaSession.Builder(this, SkippingPlayer(player, listeningGate) { HeadphoneTrace.state(this, it, player) })
             .setSessionActivity(activity).setMediaButtonPreferences(buttons)
             .setCallback(object : MediaSession.Callback {
+                override fun onMediaButtonEvent(
+                    mediaSession: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent,
+                ): Boolean {
+                    val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    HeadphoneTrace.state(this@PlaybackService,
+                        "session.key code=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount} from=${controllerInfo.packageName}", player)
+                    return false // Preserve Media3's transport, permission checks and double-tap handling.
+                }
+
                 override fun onPlaybackResumption(
                     mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
                 ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val library = repo.library.value
                     val episode = library.episode(library.selectedEpisode)
-                        ?: return Futures.immediateFailedFuture(IllegalStateException("No episode selected"))
+                        ?: return Futures.immediateFailedFuture(IllegalStateException(uiText("No episode selected", "Inget avsnitt valt")))
                     player.setPlaybackSpeed(library.effective(episode.podcastId).speed)
                     return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(repo.mediaItem(episode)), 0, episode.position))
                 }
@@ -94,21 +107,25 @@ class PlaybackService : MediaSessionService() {
             private var seekToEnd: String? = null
             override fun onDeviceInfoChanged(deviceInfo: androidx.media3.common.DeviceInfo) { listeningGate.outputChanged() }
             override fun onPlayerError(error: PlaybackException) {
+                HeadphoneTrace.state(this@PlaybackService, "player.error code=${error.errorCode}", player)
                 repo.ownsAudio = false; repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
                 listeningGate.warningFailed()
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                HeadphoneTrace.state(this@PlaybackService, "player.transition reason=$reason", player)
                 if (listeningGate.temporaryAudio) return
                 completed = null; timerStoppedEpisode = null
                 sleepTimer.transition(mediaItem?.mediaId)
                 updateSleepTimer(); applySpeed()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                HeadphoneTrace.state(this@PlaybackService, "player.playing value=$isPlaying", player)
                 repo.ownsAudio = isPlaying
                 if (!isPlaying) repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
                 updateSleepTimer(); if (!isPlaying) saveProgress()
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                HeadphoneTrace.state(this@PlaybackService, "player.ready value=$playWhenReady reason=$reason", player)
                 if (!playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) listeningGate.cancel()
                 // Explicit resume after expiry can finish normally later; it never rearms the timer.
                 if (playWhenReady) timerStoppedEpisode = null
@@ -172,27 +189,28 @@ class PlaybackService : MediaSessionService() {
     }
     private fun promoteListening(message: String): Boolean {
         val channel = "listening-check"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "Playback notices", NotificationManager.IMPORTANCE_LOW))
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, uiText("Playback notices", "Uppspelningsaviseringar"), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val play = PendingIntent.getService(this, 604, Intent(this, PlaybackService::class.java).setAction(EXPLICIT_PLAY), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_podcasts).setContentTitle("Buds")
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message)).setContentIntent(open)
-            .setSilent(true).addAction(0, "Play", play).build()
+            .setSilent(true).addAction(0, uiText("Play", "Spela upp"), play).build()
         return try {
             if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(604, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             else startForeground(604, notification)
             true
         } catch (_: IllegalStateException) {
-            repo.listeningNotice.value = "Android refused background playback. Open Buds and press Play."
+            repo.listeningNotice.value = uiText("Android refused background playback. Open Buds and press Play.", "Android tillät inte uppspelning i bakgrunden. Öppna Buds och tryck på Spela upp.")
             false
         } catch (_: SecurityException) {
-            repo.listeningNotice.value = "Android refused playback permission. Review Buds in Android app settings."
+            repo.listeningNotice.value = uiText("Android refused playback permission. Review Buds in Android app settings.", "Android nekade uppspelning. Kontrollera Buds i Androids appinställningar.")
             false
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        HeadphoneTrace.state(this, "service.start action=${intent?.action}", player)
         if (intent?.action == HEADPHONE_RESUME || intent?.action == EXPLICIT_PLAY) {
-            if (!promoteListening("Checking saved playback")) { stopSelf(); return START_NOT_STICKY }
+            if (!promoteListening(uiText("Checking saved playback", "Kontrollerar sparad uppspelning"))) { stopSelf(); return START_NOT_STICKY }
             if (player.currentMediaItem == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
             if (intent.action == HEADPHONE_RESUME) listeningGate.armHeadphones() else listeningGate.play()
             return START_NOT_STICKY
@@ -207,9 +225,14 @@ class PlaybackService : MediaSessionService() {
         val duration = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
         repo.scope.launch { repo.savePosition(id, position, duration) }
     }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        HeadphoneTrace.replay(this)
+        HeadphoneTrace.state(this, "session.connect from=${controllerInfo.packageName}", player)
+        return session
+    }
     override fun onTaskRemoved(rootIntent: Intent?) { if (!player.playWhenReady && !repo.hasDownloads) stopSelf() }
     override fun onDestroy() {
+        HeadphoneTrace.state(this, "service.destroy", player)
         saveProgress(); listeningGate.release(); repo.beforeRemoveSource = null; repo.onPreferencesChanged = null
         sleepTimer.set(SleepTimerState(), android.os.SystemClock.elapsedRealtime(), false)
         repo.changeSleepTimer = null; repo.sleepTimer.value = SleepTimerState()
@@ -224,11 +247,11 @@ class PlaybackService : MediaSessionService() {
 
 /** One episode at a time, so "next" and "previous" (headset, car, watch) mean skip forward and back. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
-private class SkippingPlayer(player: Player, private val gate: ListeningGate) : ForwardingPlayer(player) {
-    override fun play() = gate.play()
-    override fun setPlayWhenReady(playWhenReady: Boolean) { if (playWhenReady) gate.play() else pause() }
-    override fun pause() { gate.cancel(); super.pause() }
-    override fun stop() { gate.cancel(); super.stop() }
+private class SkippingPlayer(player: Player, private val gate: ListeningGate, private val trace: (String) -> Unit) : ForwardingPlayer(player) {
+    override fun play() { trace("command.play"); gate.play() }
+    override fun setPlayWhenReady(playWhenReady: Boolean) { trace("command.ready value=$playWhenReady"); if (playWhenReady) gate.play() else pause() }
+    override fun pause() { trace("command.pause"); gate.cancel(); super.pause() }
+    override fun stop() { trace("command.stop"); gate.cancel(); super.stop() }
     private val skips = intArrayOf(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
     override fun seekToNext() = seekForward()
     override fun seekToNextMediaItem() = seekForward()
@@ -243,11 +266,11 @@ class AudioDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "Episode downloads", NotificationManager.IMPORTANCE_LOW))
-        startForeground(602, notification("Downloading audio…"))
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, uiText("Episode downloads", "Hämtning av avsnitt"), NotificationManager.IMPORTANCE_LOW))
+        startForeground(602, notification(uiText("Downloading audio…", "Hämtar ljud…")))
         scope.launch {
             repository.downloads.collect { progress ->
-                if (progress.isNotEmpty()) getSystemService(NotificationManager::class.java).notify(602, notification(if (progress.size == 1) "Downloading episode" else "Downloading ${progress.size} episodes"))
+                if (progress.isNotEmpty()) getSystemService(NotificationManager::class.java).notify(602, notification(if (progress.size == 1) uiText("Downloading episode", "Hämtar avsnitt") else (if (AppLanguage.swedish) "Hämtar ${progress.size} avsnitt" else "Downloading ${progress.size} episodes")))
             }
         }
     }

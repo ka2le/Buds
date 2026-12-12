@@ -55,6 +55,7 @@ class ListeningGate(private val context: Context, private val player: Player, pr
 
     /** A finite silent route check registers this session with Android's audio-activity monitor. */
     fun armHeadphones() {
+        HeadphoneTrace.state(context, "gate.arm", player)
         if (player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) return
         if (player.playWhenReady || speaking || saved != null || work?.isActive == true || token != null) return
         val audio = context.getSystemService(android.media.AudioManager::class.java)
@@ -68,13 +69,14 @@ class ListeningGate(private val context: Context, private val player: Player, pr
             le(1, 2); le(1, 2); le(8000, 4); le(16000, 4); le(2, 2); le(16, 2)
             out.writeBytes("data"); le(4000, 4); out.write(ByteArray(4000))
         }
-        if (!promote("Ready for headphone Play")) { saved = null; return }
+        if (!promote(uiText("Ready for headphone Play", "Redo för uppspelning via hörlurar"))) { saved = null; return }
         player.setMediaItem(MediaItem.Builder().setMediaId(READY_ID).setUri(Uri.fromFile(readyFile))
             .setMediaMetadata(item.mediaMetadata).build())
         player.setPlaybackSpeed(1f); player.prepare(); repo.ownsAudio = true; player.play()
     }
 
     fun play() {
+        HeadphoneTrace.state(context, "gate.play pending=${work?.isActive == true} speaking=$speaking saved=${saved != null}", player)
         if (player.playWhenReady || work?.isActive == true || speaking || saved != null) return
         if (player.currentMediaItem == null) return
         val confirmation = token.takeIf { ready || (voiceFailed && repo.appVisible) }
@@ -83,6 +85,7 @@ class ListeningGate(private val context: Context, private val player: Player, pr
             ending?.join()
             visitEnded = false
             val response = withContext(Dispatchers.IO) { request(confirmation) }
+            HeadphoneTrace.state(context, "gate.result status=${response.getString("status")}", player)
             if (id != player.currentMediaItem?.mediaId) return@launch
             when (response.getString("status")) {
                 "allowed" -> {
@@ -91,27 +94,33 @@ class ListeningGate(private val context: Context, private val player: Player, pr
                 }
                 "warn", "blocked" -> {
                     token = response.getString("confirmation"); ready = false
-                    val message = response.getString("message") ?: "One Breath could not check listening. Open Buds to retry."
+                    val message = response.getString("message") ?: uiText("One Breath could not check listening. Open Buds to retry.", "One Breath kunde inte kontrollera lyssningen. Öppna Buds och försök igen.")
                     repo.listeningNotice.value = message
-                    speak(message)
+                    speak(message, response.getString("uiLanguage"))
                 }
-                else -> { repo.listeningNotice.value = "One Breath returned an unsupported response. Update both apps and press Play." }
+                else -> { repo.listeningNotice.value = uiText("One Breath returned an unsupported response. Update both apps and press Play.", "One Breath gav ett svar som inte stöds. Uppdatera båda apparna och tryck på Spela upp.") }
             }
         }
     }
     private fun request(confirmation: String?): Bundle {
         val provider = context.packageManager.resolveContentProvider(AUTHORITY, 0)
         if (provider == null) return Bundle().apply { putString("status", "allowed") }
-        if (provider.packageName != "dev.kalle.onebreath") return Bundle().apply { putString("status", "blocked"); putString("message", "The One Breath connection could not be verified. Open One Breath to retry.") }
+        if (provider.packageName != "dev.kalle.onebreath") return Bundle().apply { putString("status", "blocked"); putString("message", uiText("The One Breath connection could not be verified. Open One Breath to retry.", "Det gick inte att verifiera anslutningen till One Breath. Öppna One Breath och försök igen.")) }
         return try {
             context.contentResolver.call(Uri.parse("content://$AUTHORITY"), "listen.v1", null,
-                Bundle().apply { putString("confirmation", confirmation); putString("visit", visit) })
-                ?: error("Empty listening response")
+                Bundle().apply { putString("confirmation", confirmation); putString("visit", visit); putString("uiLanguage", AppLanguage.locale.language) })
+                ?: error(uiText("Empty listening response", "Tomt svar på lyssningsförfrågan"))
         } catch (_: Exception) {
-            Bundle().apply { putString("status", "blocked"); putString("message", "One Breath is unavailable. Open One Breath, then press Play to retry.") }
+            Bundle().apply { putString("status", "blocked"); putString("message", uiText("One Breath is unavailable. Open One Breath, then press Play to retry.", "One Breath är inte tillgänglig. Öppna One Breath och tryck sedan på Spela upp för att försöka igen.")) }
         }
     }
-    private fun speak(message: String) {
+    private fun speak(message: String, language: String?) {
+        // Original providers use an English warning and omit the language field.
+        val locale = when {
+            language != null -> Locale.forLanguageTag(language)
+            message.startsWith("One Breath: ") -> Locale.ENGLISH
+            else -> AppLanguage.locale
+        }
         val current = ++generation
         speaking = true
         voiceFailed = false
@@ -121,7 +130,7 @@ class ListeningGate(private val context: Context, private val player: Player, pr
         val engine = TextToSpeech(context) { status -> handler.post {
             if (current != generation) return@post
             val voice = tts
-            if (status != TextToSpeech.SUCCESS || voice == null || voice.setLanguage(Locale.ENGLISH) < 0) {
+            if (status != TextToSpeech.SUCCESS || voice == null || voice.setLanguage(locale) < 0) {
                 // The visible warning is still actionable if no offline voice is installed.
                 speechFailed(message)
                 return@post
@@ -158,7 +167,7 @@ class ListeningGate(private val context: Context, private val player: Player, pr
     }
     private fun speechFailed(message: String) {
         ++generation; tts?.stop(); ready = false; speaking = false; voiceFailed = true
-        repo.listeningNotice.value = "$message Voice unavailable. Open Buds to read this warning, then press Play."
+        repo.listeningNotice.value = (if (AppLanguage.swedish) "$message Ingen röst tillgänglig. Öppna Buds för att läsa varningen och tryck sedan på Spela upp." else "$message Voice unavailable. Open Buds to read this warning, then press Play.")
         warningFinished()
     }
     private fun restore() {
@@ -183,13 +192,14 @@ class ListeningGate(private val context: Context, private val player: Player, pr
         saved = null
     }
     fun cancel() {
+        HeadphoneTrace.state(context, "gate.cancel", player)
         ++generation; work?.cancel(); tts?.stop(); ready = false; token = null; speaking = false
         if (temporaryAudio || saved != null) restore()
         repo.ownsAudio = false; repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
         repo.listeningNotice.value = null
         if (!visitEnded) {
             visitEnded = true
-            ending = scope.launch(Dispatchers.IO) { runCatching { context.contentResolver.call(Uri.parse("content://$AUTHORITY"), "listen.end.v1", null, Bundle().apply { putString("visit", visit) }) } }
+            ending = scope.launch(Dispatchers.IO) { runCatching { context.contentResolver.call(Uri.parse("content://$AUTHORITY"), "listen.end.v1", null, Bundle().apply { putString("visit", visit); putString("uiLanguage", AppLanguage.locale.language) }) } }
         }
     }
     fun outputChanged() { if (speaking || saved != null) cancel() }

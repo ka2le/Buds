@@ -75,7 +75,7 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
     val commits = remember { mutableMapOf<String, () -> Boolean>() }
     var currentId by remember(editingId) { mutableStateOf(editingId) }
     fun attempt(action: () -> Unit): Boolean = try { action(); error = null; retry = null; true }
-        catch (e: Exception) { error = e.localizedMessage ?: "Could not save this comment"; retry = { attempt(action) }; false }
+        catch (e: Exception) { error = e.localizedMessage ?: uiText("Could not save this comment", "Det gick inte att spara kommentaren"); retry = { attempt(action) }; false }
     fun prepare(preview: ClipWindow?): String? {
         if (commits["body"]?.invoke() == false) return null
         if (client.state.value[podcast.id]?.rows?.find { it.id == currentId }?.text?.isBlank() == true) return currentId
@@ -111,13 +111,13 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                 client.open(podcast, target)
                 error = null
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = "Could not open Sir Knote: ${e.localizedMessage.orEmpty()}"; retry = { open() } }
+            catch (e: Exception) { error = (if (AppLanguage.swedish) "Det gick inte att öppna Sir Knote: ${e.localizedMessage.orEmpty()}" else "Could not open Sir Knote: ${e.localizedMessage.orEmpty()}"); retry = { open() } }
         }
     }
     LaunchedEffect(lifecycle, podcast.id) { lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { client.watch(podcast) } }
     Column(Modifier.fillMaxWidth()) {
         if (editingId != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).clip(PodSmall)
-            .clickable(onClickLabel = "Continue in Sir Knote") { open() }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            .clickable(onClickLabel = uiText("Continue in Sir Knote", "Fortsätt i Sir Knote")) { open() }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_sir_knote), contentDescription = null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(20.dp))
             Text(state.title ?: podcast.title, Modifier.padding(start = 8.dp), color = Orange, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -178,15 +178,15 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                             val id = currentId ?: row.id
                             val latest = client.state.value[podcast.id]?.windows?.get(id) ?: window
                             val next = if (start) ClipWindow(value, latest.endMs) else ClipWindow(latest.startMs, value)
-                            require(next.startMs <= next.endMs) { "Start must not be after end." }
-                            require(total == null || next.endMs <= total) { "End is past the episode." }
+                            require(next.startMs <= next.endMs) { uiText("Start must not be after end.", "Starttiden får inte vara efter sluttiden.") }
+                            require(total == null || next.endMs <= total) { uiText("End is past the episode.", "Sluttiden är efter avsnittets slut.") }
                             currentId = client.range(podcast, id, next); edit(currentId)
                         }
-                        ClipTimeField(row.id, window.startMs, "Audio start time", Modifier.fillMaxWidth(), commits, next = { endFocus.requestFocus() }) { changeTime(it, true) }
-                        ClipTimeField(row.id, window.endMs, "Audio end time", Modifier.fillMaxWidth(), commits, requester = endFocus) { changeTime(it, false) }
+                        ClipTimeField(row.id, window.startMs, uiText("Audio start time", "Ljudets starttid"), Modifier.fillMaxWidth(), commits, next = { endFocus.requestFocus() }) { changeTime(it, true) }
+                        ClipTimeField(row.id, window.endMs, uiText("Audio end time", "Ljudets sluttid"), Modifier.fillMaxWidth(), commits, requester = endFocus) { changeTime(it, false) }
                     } else {
                         Text(window?.let { if (it.hasAudio) "${clock(it.startMs)}\n${clock(it.endMs)}" else clock(it.startMs) } ?: clock(row.position.positionMs), Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .clickable(onClickLabel = "Go to comment timestamp") { seek(window?.startMs ?: row.position.positionMs) }.padding(top = 8.dp),
+                            .clickable(onClickLabel = uiText("Go to comment timestamp", "Gå till kommentarens tidsstämpel")) { seek(window?.startMs ?: row.position.positionMs) }.padding(top = 8.dp),
                             color = TimeBlue, style = Figures, fontSize = 14.sp, lineHeight = 20.sp)
                     }
                 }
@@ -194,25 +194,25 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                     Modifier.weight(1f).padding(start = 6.dp, end = if (editing) 8.dp else 0.dp).heightIn(min = 48.dp)
                         .padding(vertical = 8.dp).onGloballyPositioned { textCoordinates[0] = it }.focusRequester(requester)
                         .onFocusChanged { focused = it.isFocused; if (it.isFocused && !editing) edit(row.id) }
-                        .semantics { contentDescription = "Note at ${clock(row.position.positionMs)}" },
+                        .semantics { contentDescription = (if (AppLanguage.swedish) "Anteckning vid ${clock(row.position.positionMs)}" else "Note at ${clock(row.position.positionMs)}") },
                     cursorBrush = SolidColor(Orange), onTextLayout = { layout[0] = it },
-                    decorationBox = { inner -> Box { if (draft.text.isEmpty()) Text("Your thought…", color = Muted, fontSize = 16.sp, lineHeight = 24.sp); inner() } },
+                    decorationBox = { inner -> Box { if (draft.text.isEmpty()) Text(uiText("Your thought…", "Din tanke…"), color = Muted, fontSize = 16.sp, lineHeight = 24.sp); inner() } },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink, fontSize = 16.sp, lineHeight = 24.sp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Default))
                 if (editing) Column(horizontalAlignment = Alignment.End) {
                     Button({ accept() }, shape = PodSmall, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Accept comment" }) { Text("Accept") }
-                    Tool(Mark.Delete, "Delete comment", tint = Muted, glyph = 18.dp) { deleteComment() }
+                        .semantics { contentDescription = uiText("Accept comment", "Godkänn kommentar") }) { Text(uiText("Accept", "Godkänn")) }
+                    Tool(Mark.Delete, uiText("Delete comment", "Ta bort kommentar"), tint = Muted, glyph = 18.dp) { deleteComment() }
                 }
             }
             state.clips[row.id]?.takeIf { it.isNotBlank() }?.let { clip -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(clip, Modifier.weight(1f), color = if (clip.startsWith("Audio clip:")) Danger else Muted, fontSize = 12.sp)
-                if (clip.startsWith("Audio clip:")) TextButton({ client.retryClip(podcast, row.id) }) { Text("Retry clip") }
+                Text(clip, Modifier.weight(1f), color = if (clip.isClipFailure()) Danger else Muted, fontSize = 12.sp)
+                if (clip.isClipFailure()) TextButton({ client.retryClip(podcast, row.id) }) { Text(uiText("Retry clip", "Försök igen med klippet")) }
             } }
         } }
         (error ?: state.error)?.let { failure -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(failure, Modifier.weight(1f), color = Danger, fontSize = 14.sp)
-            TextButton({ retry?.invoke() ?: client.refresh(podcast) }) { Text("Retry") }
+            TextButton({ retry?.invoke() ?: client.refresh(podcast) }) { Text(uiText("Retry", "Försök igen")) }
         } }
         // Extra scroll extent makes room below the editor so its row can sit at viewport center.
         if (editingId != null) Spacer(Modifier.height(viewportHeight * .55f))
@@ -221,21 +221,21 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
 
 /** A time is still the time while editing; incomplete input stays beside its boundary. */
 @Composable private fun ClipTimeField(id: String, milliseconds: Long, label: String, modifier: Modifier, commits: MutableMap<String, () -> Boolean>, requester: FocusRequester? = null, next: (() -> Unit)? = null, change: (Long) -> Unit) {
-    var draft by rememberSaveable(id, label) { mutableStateOf(clock(milliseconds)) }
+    var draft by rememberSaveable(id) { mutableStateOf(clock(milliseconds)) }
     var focused by remember { mutableStateOf(false) }
-    var synchronizedMs by rememberSaveable(id, label) { mutableLongStateOf(milliseconds) }
-    var error by rememberSaveable(id, label) { mutableStateOf<String?>(null) }
+    var synchronizedMs by rememberSaveable(id) { mutableLongStateOf(milliseconds) }
+    var error by rememberSaveable(id) { mutableStateOf<String?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(milliseconds) { if (milliseconds != synchronizedMs) { draft = clock(milliseconds); synchronizedMs = milliseconds; error = null } }
     fun commit(): Boolean {
         if (draft == clock(milliseconds)) { error = null; return true }
         return try {
-            val parsed = requireNotNull(parsePodcastClipTime(draft)) { "Use m:ss or h:mm:ss." }
+            val parsed = requireNotNull(parsePodcastClipTime(draft)) { uiText("Use m:ss or h:mm:ss.", "Använd m:ss eller h:mm:ss.") }
             change(parsed)
             draft = clock(parsed)
             error = null
             true
-        } catch (e: Exception) { error = e.localizedMessage ?: "Check this time."; false }
+        } catch (e: Exception) { error = e.localizedMessage ?: uiText("Check this time.", "Kontrollera tiden."); false }
     }
     val latestCommit by rememberUpdatedState({ commit() })
     DisposableEffect(id, label) {

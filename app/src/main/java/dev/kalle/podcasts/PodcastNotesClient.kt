@@ -43,15 +43,15 @@ internal class PodcastNotesClient private constructor(private val context: Conte
         mutable.value = mutable.value + (id to PodcastNotesState(rows,
             j.opt("note") as? String, pending(j).length() > 0, error,
             clips(j).associate { it.getString("id") to when(it.optString("stage")) {
-                "done", "removed", "editing", "none" -> ""; "error" -> it.optString("error", "Audio clip unavailable")
-                "uploading" -> "Sending audio clip…"; else -> "Creating audio clip…"
+                "done", "removed", "editing", "none" -> ""; "error" -> it.optString("error", uiText("Audio clip unavailable", "Ljudklippet är inte tillgängligt"))
+                "uploading" -> uiText("Sending audio clip…", "Skickar ljudklipp…"); else -> uiText("Creating audio clip…", "Skapar ljudklipp…")
             } }, jobs.filterValues { it.has("start") }.mapValues { window(it.value) },
             jobs.filterValues { it.optString("stage") == "editing" }.keys, j.opt("noteTitle") as? String, historyState(j)))
     }
     private fun persist(id: String, j: JSONObject) {
         // Validate before committing: an oversized draft must not make the saved cache unreadable.
         PodcastNotesWire.decode(j.optString("rows", "[]"))
-        check(preferences.edit().putString(id, j.toString()).commit()) { "Could not save this podcast note on the phone" }
+        check(preferences.edit().putString(id, j.toString()).commit()) { uiText("Could not save this podcast note on the phone", "Det gick inte att spara poddanteckningen på telefonen") }
         publish(id, j)
     }
     init {
@@ -125,8 +125,8 @@ internal class PodcastNotesClient private constructor(private val context: Conte
 
     /** A completed attachment is immutable in v1. Replace that occurrence atomically on range edits. */
     fun range(podcast: Podcast, id: String, selected: ClipWindow): String = synchronized(gate) {
-        val job = clips(saved(podcast.id)).find { it.getString("id") == id } ?: error("This note has no audio source")
-        require(selected.startMs >= 0 && selected.endMs >= selected.startMs) { "Choose an end time at or after the start" }
+        val job = clips(saved(podcast.id)).find { it.getString("id") == id } ?: error(uiText("This note has no audio source", "Anteckningen saknar ljudkälla"))
+        require(selected.startMs >= 0 && selected.endMs >= selected.startMs) { uiText("Choose an end time at or after the start", "Välj en sluttid som är samma som eller senare än starttiden") }
         val previous = window(job)
         if (previous == selected) return@synchronized id
         val anchor = if (selected.hasAudio) job.getLong("position") else selected.startMs
@@ -241,8 +241,8 @@ internal class PodcastNotesClient private constructor(private val context: Conte
             putInt("version", 1); putString("podcast", podcast.id); putString("title", podcast.title)
             operation?.let { putString("token", it.getString("token")); putString("before", it.getString("before")); putString("after", it.getString("after")) }
         }
-        return requireNotNull(context.contentResolver.call(Uri.parse(PodcastNotesWire.URI), method, null, extras)) { "Install the updated Sir Knote to connect podcast notes" }
-            .also { require(it.getInt("version") == 1) { "Update Sir Knote to connect podcast notes" } }
+        return requireNotNull(context.contentResolver.call(Uri.parse(PodcastNotesWire.URI), method, null, extras)) { uiText("Install the updated Sir Knote to connect podcast notes", "Installera den senaste versionen av Sir Knote för att ansluta poddanteckningar") }
+            .also { require(it.getInt("version") == 1) { uiText("Update Sir Knote to connect podcast notes", "Uppdatera Sir Knote för att ansluta poddanteckningar") } }
     }
     private suspend fun sync(podcast: Podcast) = withContext(Dispatchers.IO) { syncGate.withLock {
         try {
@@ -277,7 +277,7 @@ internal class PodcastNotesClient private constructor(private val context: Conte
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            synchronized(gate) { publish(podcast.id, saved(podcast.id), "Sir Knote: ${e.localizedMessage ?: "connection unavailable"}. Notes stay on this phone.") }
+            synchronized(gate) { publish(podcast.id, saved(podcast.id), (if (AppLanguage.swedish) "Sir Knote: ${e.localizedMessage ?: "ingen anslutning"}. Anteckningarna finns kvar på telefonen." else "Sir Knote: ${e.localizedMessage ?: "connection unavailable"}. Notes stay on this phone.")) }
         }
     }
     }
@@ -298,7 +298,7 @@ internal class PodcastNotesClient private constructor(private val context: Conte
         preferences.all.keys.forEach { id ->
             val saved = synchronized(gate) { saved(id) }
             if (clips(saved).any { it.optString("stage") !in setOf("done", "editing", "removed", "none") }) {
-                watch(Podcast(id, "", saved.optString("title", "Podcast")))
+                watch(Podcast(id, "", saved.optString("title", uiText("Podcast", "Podd"))))
             }
         }
     }
@@ -306,7 +306,7 @@ internal class PodcastNotesClient private constructor(private val context: Conte
         requireNotNull(context.contentResolver.call(Uri.parse(PodcastNotesWire.URI), method, null, Bundle().apply {
             putInt("version", 1); putString("podcast", podcast.id); putString("comment", id)
             if (filename != null) putString("filename", filename)
-        })) { "Install the updated Sir Knote to receive audio clips" }
+        })) { uiText("Install the updated Sir Knote to receive audio clips", "Installera den senaste versionen av Sir Knote för att ta emot ljudklipp") }
     private suspend fun sendClips(podcast: Podcast) {
         if (!clipGate.tryLock()) return
         try {
@@ -336,25 +336,25 @@ internal class PodcastNotesClient private constructor(private val context: Conte
                             val temporary = File(directory, output.name + ".part")
                             val owner = currentCoroutineContext()
                             PodcastClipExport.export(source, temporary, window) { !owner.isActive }
-                            check(temporary.renameTo(output)) { "Could not save the audio clip" }
+                            check(temporary.renameTo(output)) { uiText("Could not save the audio clip", "Det gick inte att spara ljudklippet") }
                         }
                         stage(show, id, "uploading")
                         val uri = Uri.parse("content://dev.kalle.aichat.podcasts").buildUpon().appendPath("clips").appendPath(show.id).appendPath(id).build()
-                        requireNotNull(context.contentResolver.openOutputStream(uri, "w")) { "Sir Knote could not receive the clip" }.use { target ->
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "w")) { uiText("Sir Knote could not receive the clip", "Sir Knote kunde inte ta emot klippet") }.use { target ->
                             output.inputStream().use { it.copyTo(target) }
                         }
                         val at = window(job).noteRange().replace(':', '-')
                         clipCall(show, id, "notesClipCommit", job.getString("title").take(100) + " - " + at + ".m4a")
                         stage(show, id, "done"); output.delete()
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { stage(show, id, "error", "Audio clip: ${e.localizedMessage ?: "unavailable"}") }
+                    catch (e: Exception) { stage(show, id, "error", (if (AppLanguage.swedish) "Ljudklipp: ${e.localizedMessage ?: "inte tillgängligt"}" else "Audio clip: ${e.localizedMessage ?: "unavailable"}")) }
                 }
             }
         } finally { clipGate.unlock() }
     }
     suspend fun open(podcast: Podcast, comment: String? = null) {
         sync(podcast)
-        check(synchronized(gate) { pending(saved(podcast.id)).length() == 0 }) { "Notes are saved on this phone. Retry the Sir Knote connection first." }
+        check(synchronized(gate) { pending(saved(podcast.id)).length() == 0 }) { uiText("Notes are saved on this phone. Retry the Sir Knote connection first.", "Anteckningarna är sparade på telefonen. Försök först ansluta till Sir Knote igen.") }
         val response = withContext(Dispatchers.IO) { call(podcast, "notesEnsure") }
         withContext(Dispatchers.Main) {
             context.startActivity(Intent().setClassName("dev.kalle.aichat", "dev.kalle.aichat.MainActivity")

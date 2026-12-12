@@ -100,10 +100,10 @@ internal fun openBluetoothSettings(context: Context): Boolean = runCatching {
     val flowing = connected && playing
     val color by animateColorAsState(if (connected) Orange else Muted.copy(alpha = .4f), tween(350), label = "buds")
     val flow by animateFloatAsState(if (flowing) 1f else 0f, tween(400), label = "flow")
-    val label = "Choose audio output"
-    val state = when { flowing -> "Playing through headphones"; connected -> "Connected"; else -> "Not connected" }
+    val label = uiText("Choose audio output", "Välj ljudutgång")
+    val state = when { flowing -> uiText("Playing through headphones", "Spelar upp i hörlurar"); connected -> uiText("Connected", "Ansluten"); else -> uiText("Not connected", "Inte ansluten") }
     @Suppress("DEPRECATION")
-    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text("Audio output", fontSize = 14.sp) } }, state = rememberTooltipState()) {
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text(uiText("Audio output", "Ljudutgång"), fontSize = 14.sp) } }, state = rememberTooltipState()) {
         Box(modifier.size(width = 52.dp, height = 48.dp).clip(PodSmall)
             .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label; stateDescription = state }, contentAlignment = Alignment.Center) {

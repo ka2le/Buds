@@ -77,17 +77,17 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
     Column(Modifier.fillMaxSize()) {
         TopBar {
             // Return to the containing settings; the settings toggle itself always dismisses.
-            TextButton(back, shape = PodSmall, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Settings", color = Orange) }
+            TextButton(back, shape = PodSmall, contentPadding = PaddingValues(horizontal = 10.dp)) { Text(uiText("Settings", "Inställningar"), color = Orange) }
             Buds()
-            Text("Playback groups", Modifier.weight(1f).padding(start = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Tool(Mark.Settings, "Close settings", onClick = close)
+            Text(uiText("Playback groups", "Uppspelningsgrupper"), Modifier.weight(1f).padding(start = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tool(Mark.Settings, uiText("Close settings", "Stäng inställningar"), onClick = close)
         }
         if (joining != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Group with ${library.podcast(joining.orEmpty())?.title}", Modifier.weight(1f).padding(vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
-            TextButton({ joining = null }, shape = PodSmall) { Text("Cancel", color = Orange) }
+            Text((if (AppLanguage.swedish) "Gruppera med ${library.podcast(joining.orEmpty())?.title}" else "Group with ${library.podcast(joining.orEmpty())?.title}"), Modifier.weight(1f).padding(vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+            TextButton({ joining = null }, shape = PodSmall) { Text(uiText("Cancel", "Avbryt"), color = Orange) }
         } else if (library.podcasts.size > 1) {
-            TextButton({ showHelp = !showHelp }, Modifier.padding(start = 6.dp), shape = PodSmall) { Text(if (showHelp) "Hide grouping help" else "How to group", color = Muted, fontSize = 14.sp) }
-            if (showHelp) Text("Hold and drag onto a podcast to group. Drop near its top or bottom to set priority, or into a gap to separate. After the current podcast finishes, the group plays from the top.",
+            TextButton({ showHelp = !showHelp }, Modifier.padding(start = 6.dp), shape = PodSmall) { Text(if (showHelp) uiText("Hide grouping help", "Dölj hjälp om grupper") else uiText("How to group", "Så grupperar du poddar"), color = Muted, fontSize = 14.sp) }
+            if (showHelp) Text(uiText("Hold and drag onto a podcast to group. Drop near its top or bottom to set priority, or into a gap to separate. Autoplay next uses unplayed downloads from the current podcast first, then follows group order.", "Håll ned och dra till en podd för att gruppera. Släpp vid över- eller underkanten för att ändra ordningen eller i ett mellanrum för att dela på gruppen. Automatisk uppspelning tar först ospelade hämtade avsnitt från den aktuella podden och följer sedan gruppens ordning."),
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
         }
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { viewport = it.boundsInRoot() }) {
@@ -104,7 +104,7 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                     if (id != null && destination != null) move(id, destination.target, destination.placement)
                 })
             }, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
-                if (blocks.isEmpty()) item { Text("Subscribed podcasts will appear here.", Modifier.padding(16.dp), color = Muted) }
+                if (blocks.isEmpty()) item { Text(uiText("Subscribed podcasts will appear here.", "Poddar du följer visas här."), Modifier.padding(16.dp), color = Muted) }
                 blocks.forEach { block ->
                     item("gap:${block.first()}") {
                         val key = block.first()
@@ -124,21 +124,21 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                                 val actions = buildList {
                                     val previous = if (index > 0) block[index - 1] else if (block.size == 1) blocks.getOrNull(blocks.indexOf(block) - 1)?.first() else null
                                     val next = if (index < block.lastIndex) block[index + 1] else if (block.size == 1) blocks.getOrNull(blocks.indexOf(block) + 1)?.first() else null
-                                    if (previous != null) add(CustomAccessibilityAction("Move earlier") { move(id, previous, if (index > 0) PlaybackPlacement.BEFORE else PlaybackPlacement.OUTSIDE); true })
-                                    if (next != null) add(CustomAccessibilityAction("Move later") { move(id, next, if (index < block.lastIndex) PlaybackPlacement.AFTER else PlaybackPlacement.OUTSIDE_AFTER); true })
-                                    if (block.size > 1) add(CustomAccessibilityAction("Remove from group") { move(id, block.firstOrNull { it != id }, PlaybackPlacement.OUTSIDE); true })
-                                    if (library.podcasts.size > 1) add(CustomAccessibilityAction("Group with another podcast") { joining = id; true })
+                                    if (previous != null) add(CustomAccessibilityAction(uiText("Move earlier", "Flytta upp")) { move(id, previous, if (index > 0) PlaybackPlacement.BEFORE else PlaybackPlacement.OUTSIDE); true })
+                                    if (next != null) add(CustomAccessibilityAction(uiText("Move later", "Flytta ned")) { move(id, next, if (index < block.lastIndex) PlaybackPlacement.AFTER else PlaybackPlacement.OUTSIDE_AFTER); true })
+                                    if (block.size > 1) add(CustomAccessibilityAction(uiText("Remove from group", "Ta bort från gruppen")) { move(id, block.firstOrNull { it != id }, PlaybackPlacement.OUTSIDE); true })
+                                    if (library.podcasts.size > 1) add(CustomAccessibilityAction(uiText("Group with another podcast", "Gruppera med en annan podd")) { joining = id; true })
                                 }
                                 Box(Modifier.fillMaxWidth().onGloballyPositioned { rows[id] = it.boundsInRoot() }
                                     .alpha(if (dragging == id) .25f else 1f)
                                     .then(if (rowDrop?.placement == PlaybackPlacement.JOIN) Modifier.border(2.dp, Orange, PodSmall) else Modifier)) {
                                     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).semantics(mergeDescendants = true) {
                                         contentDescription = podcast.title
-                                        stateDescription = if (block.size > 1) "Priority ${index + 1} of ${block.size} in group" else "Ungrouped"
+                                        stateDescription = if (block.size > 1) (if (AppLanguage.swedish) "Plats ${index + 1} av ${block.size} i gruppen" else "Priority ${index + 1} of ${block.size} in group") else uiText("Ungrouped", "Utan grupp")
                                         selected = joining == id
                                         customActions = actions
                                     }.then(if (joining == id) Modifier.background(Orange.copy(alpha = .12f), PodSmall) else Modifier)
-                                        .clickable(enabled = actions.isNotEmpty() || joining != null, role = Role.Button, onClickLabel = if (joining != null) "Group podcasts" else "Podcast order actions") {
+                                        .clickable(enabled = actions.isNotEmpty() || joining != null, role = Role.Button, onClickLabel = if (joining != null) uiText("Group podcasts", "Gruppera poddar") else uiText("Podcast order actions", "Åtgärder för poddordning")) {
                                         val source = joining
                                         if (source != null) { if (source != id) move(source, id, PlaybackPlacement.JOIN); joining = null } else menu = true
                                     }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +157,7 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                 if (blocks.isNotEmpty()) item("end") {
                     DisposableEffect(Unit) { onDispose { gaps.remove("end") } }
                     Box(Modifier.fillMaxWidth().height(64.dp).onGloballyPositioned { gaps["end"] = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
-                        if (dragging != null) Text("Drop here to keep separate", color = if (drop?.target == null) Orange else Muted, fontSize = 14.sp)
+                        if (dragging != null) Text(uiText("Drop here to keep separate", "Släpp här för att hålla isär"), color = if (drop?.target == null) Orange else Muted, fontSize = 14.sp)
                     }
                 }
             }
