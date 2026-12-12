@@ -1,4 +1,4 @@
-const CACHE='buds-web-shell-v2';
+const CACHE='buds-web-shell-v3';
 const ASSETS=['./','./index.html','./style.css','./app.js','./model.js','./feed.js','./store.js','./icon.png','./Roboto-Android.woff2','./Roboto-LICENSE.txt'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('buds-web-shell-')&&k!==CACHE).map(k=>caches.delete(k))))));
