@@ -21,7 +21,20 @@ internal data class CommentDeleteHistory(val canUndo: Boolean = false, val canRe
 
 internal data class PodcastNotesState(val rows: List<PodcastNotesWire.Entry> = emptyList(), val noteId: String? = null,
     val pending: Boolean = false, val error: String? = null, val clips: Map<String, String> = emptyMap(),
-    val windows: Map<String, ClipWindow> = emptyMap(), val editing: Set<String> = emptySet(), val title: String? = null, val deletionHistory: Map<String, CommentDeleteHistory> = emptyMap())
+    val windows: Map<String, ClipWindow> = emptyMap(), val editing: Set<String> = emptySet(), val title: String? = null, val deletionHistory: Map<String, CommentDeleteHistory> = emptyMap(),
+    val missingCompanion: Boolean = false) {
+    val connectionMessage get() = if (missingCompanion) uiText("Sir Knote isn’t installed.", "Sir Knote är inte installerad.")
+        else uiText("Couldn’t sync with Sir Knote.", "Det gick inte att synka med Sir Knote.")
+}
+
+internal fun clipStatus(stage: String, pendingNotes: Boolean, failure: String? = null): String = when (stage) {
+    "done", "removed", "editing", "none" -> ""
+    "error" -> failure ?: uiText("Audio clip: unavailable", "Ljudklipp: inte tillgängligt")
+    "exporting" -> uiText("Creating audio clip…", "Skapar ljudklipp…")
+    "uploading" -> uiText("Sending audio clip…", "Skickar ljudklipp…")
+    else -> if (pendingNotes) uiText("Waiting for Sir Knote", "Väntar på Sir Knote")
+        else uiText("Audio clip queued", "Ljudklipp i kö")
+}
 
 /** Durable local operations, applied once by Sir Knote. Only rows cross the app boundary. */
 internal class PodcastNotesClient private constructor(private val context: Context) {
@@ -35,24 +48,24 @@ internal class PodcastNotesClient private constructor(private val context: Conte
     private val watched = mutableMapOf<String, Podcast>()
     private fun saved(id: String) = JSONObject(preferences.getString(id, "{}")!!)
     private fun pending(j: JSONObject) = j.optJSONArray("pending") ?: JSONArray()
-    private fun publish(id: String, j: JSONObject, error: String? = null) {
+    private fun publish(id: String, j: JSONObject, error: String? = mutable.value[id]?.error,
+                        missingCompanion: Boolean = mutable.value[id]?.missingCompanion == true) {
         val jobs = clips(j).associateBy { it.getString("id") }
+        val pendingNotes = pending(j).length() > 0
         val rows = PodcastNotesWire.decode(j.optString("rows", "[]")).map { row ->
             jobs[row.id]?.takeIf { it.has("start") }?.let { row.copy(text = clipNoteBody(row.text, window(it))) } ?: row
         }
         mutable.value = mutable.value + (id to PodcastNotesState(rows,
-            j.opt("note") as? String, pending(j).length() > 0, error,
-            clips(j).associate { it.getString("id") to when(it.optString("stage")) {
-                "done", "removed", "editing", "none" -> ""; "error" -> it.optString("error", uiText("Audio clip unavailable", "Ljudklippet är inte tillgängligt"))
-                "uploading" -> uiText("Sending audio clip…", "Skickar ljudklipp…"); else -> uiText("Creating audio clip…", "Skapar ljudklipp…")
-            } }, jobs.filterValues { it.has("start") }.mapValues { window(it.value) },
-            jobs.filterValues { it.optString("stage") == "editing" }.keys, j.opt("noteTitle") as? String, historyState(j)))
+            j.opt("note") as? String, pendingNotes, error,
+            jobs.mapValues { (_, job) -> clipStatus(job.optString("stage"), pendingNotes, job.opt("error") as? String) },
+            jobs.filterValues { it.has("start") }.mapValues { window(it.value) },
+            jobs.filterValues { it.optString("stage") == "editing" }.keys, j.opt("noteTitle") as? String, historyState(j), missingCompanion))
     }
-    private fun persist(id: String, j: JSONObject) {
+    private fun persist(id: String, j: JSONObject, synced: Boolean = false) {
         // Validate before committing: an oversized draft must not make the saved cache unreadable.
         PodcastNotesWire.decode(j.optString("rows", "[]"))
         check(preferences.edit().putString(id, j.toString()).commit()) { uiText("Could not save this podcast note on the phone", "Det gick inte att spara poddanteckningen på telefonen") }
-        publish(id, j)
+        if (synced) publish(id, j, null, false) else publish(id, j)
     }
     init {
         // The observer is only a wake-up; reads and merges remain serialized off the UI thread.
@@ -64,11 +77,14 @@ internal class PodcastNotesClient private constructor(private val context: Conte
     fun watch(podcast: Podcast) {
         synchronized(gate) {
             val saved = saved(podcast.id)
-            clips(saved).forEach { if (it.optString("stage") == "error") it.put("stage", "queued") }
+            clips(saved).forEach { job ->
+                val stage = job.optString("stage")
+                if (stage == "error" || podcast.id !in watched && stage in setOf("exporting", "uploading")) job.put("stage", "queued")
+            }
             saved.put("title", podcast.title)
             persist(podcast.id, saved)
+            watched[podcast.id] = podcast
         }
-        synchronized(gate) { watched[podcast.id] = podcast; publish(podcast.id, saved(podcast.id)) }
         refresh(podcast)
     }
     fun refresh(podcast: Podcast) { scope.launch { sync(podcast); sendClips(podcast) } }
@@ -271,13 +287,17 @@ internal class PodcastNotesClient private constructor(private val context: Conte
                     latest.put("rows", PodcastNotesWire.encode(rows)).put("pending", remaining)
                     latest.put("note", response.getString("note") ?: JSONObject.NULL)
                     response.getString("title")?.let { latest.put("noteTitle", it) }
-                    persist(podcast.id, latest)
+                    persist(podcast.id, latest, synced = true)
                 }
                 if (operation == null || synchronized(gate) { pending(saved(podcast.id)).length() == 0 }) break
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            synchronized(gate) { publish(podcast.id, saved(podcast.id), (if (AppLanguage.swedish) "Sir Knote: ${e.localizedMessage ?: "ingen anslutning"}. Anteckningarna finns kvar på telefonen." else "Sir Knote: ${e.localizedMessage ?: "connection unavailable"}. Notes stay on this phone.")) }
+            val missing = try {
+                context.packageManager.getApplicationInfo("dev.kalle.aichat", 0)
+                false
+            } catch (_: android.content.pm.PackageManager.NameNotFoundException) { true }
+            synchronized(gate) { publish(podcast.id, saved(podcast.id), e.localizedMessage ?: e.javaClass.simpleName, missing) }
         }
     }
     }

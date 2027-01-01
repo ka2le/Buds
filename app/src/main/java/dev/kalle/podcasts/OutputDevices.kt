@@ -122,12 +122,26 @@ internal class OutputDevices(private val context: Context) {
         route.type in setOf(MediaRoute2Info.TYPE_BLUETOOTH_A2DP, MediaRoute2Info.TYPE_BLE_HEADSET, MediaRoute2Info.TYPE_HEARING_AID)
     } else !isPhone(route)
 
+    private fun availableRouteFor(device: android.media.AudioDeviceInfo, candidates: List<MediaRoute2Info>) =
+        candidates.singleOrNull {
+            if (device.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) isPhone(it)
+            else it.name.toString() == device.productName.toString()
+        }
+
     fun refresh() {
         val session = casts?.sessionManager?.currentCastSession
         val casting = session?.isConnected == true
         val selected = router.systemController.selectedRoutes
-        val selectedIds = if (casting) emptySet() else selected.map { it.id }.toSet()
         val available = (router.routes.filter { it.isSystemRoute } + selected).distinctBy { it.id }
+        val locked = context.repository.lockedDevice.value
+        val lockedRoute = locked?.let { device ->
+            availableRouteFor(device, available)
+        }
+        val selectedIds = when {
+            casting -> emptySet()
+            lockedRoute != null -> setOf(lockedRoute.id)
+            else -> selected.map { it.id }.toSet()
+        }
         val previousOrder = routes.map { it.id }
         routes = available.sortedBy { previousOrder.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
         castRoutes = castRouter?.routes.orEmpty().filter { route ->
@@ -155,13 +169,32 @@ internal class OutputDevices(private val context: Context) {
                 val route = routes.firstOrNull { "local:${it.id}" == id } ?: return fail(uiText("That device disconnected. Choose another output.", "Enheten kopplades från. Välj en annan ljudutgång."))
                 if (casts?.sessionManager?.currentCastSession != null) {
                     returnFromCast(casts, { router.transferTo(route) }, { fail(uiText("Could not return playback to the phone. Try again.", "Det gick inte att flytta tillbaka uppspelningen till telefonen. Försök igen.")) })
-                } else router.transferTo(route)
+                } else {
+                    context.repository.outputLock?.select { device ->
+                        when {
+                            isPhone(route) -> device.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                            router.systemController.selectedRoutes.none { it.id == route.id } -> false
+                            isBluetooth(route) && device.type in setOf(
+                                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                                android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+                                android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                                android.media.AudioDeviceInfo.TYPE_HEARING_AID
+                            ) -> true
+                            else -> device.productName.toString() == route.name.toString()
+                        }
+                    }
+                    router.transferTo(route)
+                }
             }
         } catch (_: RuntimeException) { fail(uiText("Could not change audio output. Tap the device to retry.", "Det gick inte att byta ljudutgång. Tryck på enheten för att försöka igen.")) }
     }
 
     fun timedOut(id: String) { if (pending == id) fail(uiText("The device did not respond. Tap it to retry.", "Enheten svarade inte. Tryck på den för att försöka igen.")) }
-    private fun fail(message: String) { pending = null; error = message }
+    private fun fail(message: String) {
+        if (pending?.startsWith("local:") == true) context.repository.outputLock?.cancelSelection()
+        pending = null
+        error = message
+    }
     fun changeVolume(value: Int) {
         try {
             val session = casts?.sessionManager?.currentCastSession

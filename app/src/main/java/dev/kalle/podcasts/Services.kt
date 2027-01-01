@@ -26,12 +26,58 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 fun PodcastRepository.mediaItem(episode: Episode): MediaItem {
     val podcast = library.value.podcast(episode.podcastId)
     val uri = episode.localFile?.let { android.net.Uri.fromFile(File(audioDirectory, it)) } ?: android.net.Uri.parse(episode.audio)
     return MediaItem.Builder().setMediaId(episode.id).setUri(uri).setMediaMetadata(MediaMetadata.Builder().setTitle(episode.title).setArtist(podcast?.title).setAlbumTitle(podcast?.title).setArtworkUri((episode.artwork ?: podcast?.artwork)?.let(android.net.Uri::parse)).build()).build()
+}
+
+/** Match the source actually being read. A download may finish during a stream. */
+internal fun unreadableDownload(episode: Episode?, sourceName: String?, remote: Boolean, code: Int): String? {
+    if (remote || episode == null || sourceName == null || sourceName != episode.localFile) return null
+    return when (code) {
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> episode.id
+        else -> null
+    }
+}
+
+/** Only the periodic tasks follow playback. Standby and transport listeners stay bound. */
+internal class PlaybackTicks(
+    private val scope: CoroutineScope,
+    private val saveProgress: () -> Unit,
+    private val updateTimer: () -> Unit,
+) {
+    private var progress: Job? = null
+    private var countdown: Job? = null
+
+    fun update(listening: Boolean, timer: SleepTimerState) {
+        progress = progress.schedule(listening, 5_000, saveProgress)
+        countdown = countdown.schedule(listening && timer.remainingMs != null, 250, updateTimer)
+    }
+
+    private fun Job?.schedule(enabled: Boolean, interval: Long, tick: () -> Unit): Job? {
+        if (!enabled) {
+            this?.cancel()
+            return null
+        }
+        if (this?.isActive == true) return this
+        return scope.launch {
+            while (isActive) {
+                delay(interval)
+                tick()
+            }
+        }
+    }
 }
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -43,11 +89,83 @@ class PlaybackService : MediaSessionService() {
     private val repo get() = repository
     private var completed: String? = null
     private val sleepTimer = SleepTimer()
+    private val playingEpisode get() = player.isPlaying && player.currentMediaItem != null && !listeningGate.temporaryAudio
+    private val ticks = PlaybackTicks(serviceScope, { if (playingEpisode) saveProgress() }, { updateSleepTimer() })
     private var timerStoppedEpisode: String? = null
-    private fun updateSleepTimer(): Boolean {
-        val expired = sleepTimer.update(android.os.SystemClock.elapsedRealtime(), player.isPlaying && !listeningGate.temporaryAudio)
+    private var progressWrite: Job? = null
+
+    private val blund = BlundLink(this, ::blundCommand)
+
+    override fun onBind(intent: Intent?): IBinder? =
+        if (intent?.action == BLUND_LINK) blund.binder else super.onBind(intent)
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (intent?.action == BLUND_LINK) { blund.close(); return false }
+        return super.onUnbind(intent)
+    }
+
+    private fun blundCommand(command: String, data: android.os.Bundle) {
+        val id = listeningGate.sourceId
+        when (command) {
+            "play" -> if (!player.isPlaying || listeningGate.temporaryAudio) listeningGate.play()
+            "pause" -> session?.player?.pause()
+            "skip" -> if (id != null) listeningGate.skipEpisode(id, data.getLong("value"))
+            "seek" -> if (id != null) listeningGate.seekEpisode(id, data.getLong("value"))
+            "gain" -> {
+                repo.outputLock?.setSleepGain(data.getFloat("gain", 1f).coerceIn(0f, 1f))
+                return
+            }
+            "close" -> { repo.outputLock?.setSleepGain(1f); return }
+        }
+        publishToBlund()
+    }
+
+    private fun publishToBlund() {
+        if (!blund.connected) return
+        val episode = repo.library.value.episode(listeningGate.sourceId)
+        val current = episode != null && !listeningGate.temporaryAudio
+        blund.publish(android.os.Bundle().apply {
+            putString("title", episode?.title)
+            putBoolean("requested", current && player.playWhenReady && player.playbackState != Player.STATE_ENDED)
+            putBoolean("playing", playingEpisode)
+            putString("problem", when {
+                episode == null -> uiText("Choose an episode in Buds", "Välj ett avsnitt i Buds")
+                player.playerError != null -> uiText("Buds couldn’t play this episode", "Buds kunde inte spela upp avsnittet")
+                else -> repo.listeningNotice.value
+            })
+            if (current) {
+                putLong("position", player.currentPosition)
+                putLong("duration", player.duration.takeIf { it > 0 } ?: episode?.duration ?: 0L)
+                putFloat("speed", player.playbackParameters.speed)
+            }
+        })
+    }
+
+    private fun finishSleepStop(action: SleepFinish) {
+        if (player.playWhenReady || listeningGate.temporaryAudio || player.currentMediaItem?.mediaId != action.episodeId) return
+        // Don't act on a stale button after a seek, a change of selection, or a
+        // settings/queue change that would alter what the button promised.
+        if (timerStoppedEpisode != action.episodeId || repo.library.value.sleepFinish() != action) return
+        timerStoppedEpisode = null
+        // The timer ended the earlier listening visit. An explicit continuation
+        // goes through the same gate as Play, switching sources before cleanup.
+        action.nextId?.let { listeningGate.play(it) }
+        repo.scope.launch { repo.markPlayed(action.episodeId, true) }
+    }
+    private fun publishSleepTimer(listening: Boolean) {
         repo.sleepTimer.value = sleepTimer.state
-        if (expired) { timerStoppedEpisode = player.currentMediaItem?.mediaId; listeningGate.cancel(); player.pause(); saveProgress() }
+        ticks.update(listening, sleepTimer.state)
+    }
+    private fun updateSleepTimer(): Boolean {
+        val listening = playingEpisode
+        val expired = sleepTimer.update(android.os.SystemClock.elapsedRealtime(), listening)
+        publishSleepTimer(listening)
+        if (expired) {
+            timerStoppedEpisode = player.currentMediaItem?.mediaId
+            listeningGate.cancel()
+            player.pause()
+            if (player.playbackState != Player.STATE_ENDED) saveProgress()
+        }
         return expired
     }
     override fun onCreate() {
@@ -55,14 +173,23 @@ class PlaybackService : MediaSessionService() {
         HeadphoneTrace.replay(this)
         HeadphoneTrace.record(this, "service.create")
         // Headset, notification and lock-screen skips match the app's −15 / +30 buttons.
-        val localPlayer = ExoPlayer.Builder(this).setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(30_000).build().apply {
+        val renderers = PodcastRenderers(this) { track, created -> repo.outputLock?.trackChanged(track, created) }
+        val localPlayer = ExoPlayer.Builder(this, renderers).setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(30_000).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
             repeatMode = Player.REPEAT_MODE_OFF
         }
+        repo.outputLock = PlaybackOutputLock(this, localPlayer) { repo.lockedDevice.value = it }.apply { setEnabled(repo.lockAudioOutput.value) }
         player = podcastOutputPlayer(this, localPlayer, repo)
-        listeningGate = ListeningGate(this, player, serviceScope, ::promoteListening, { stopForeground(STOP_FOREGROUND_REMOVE) }, localPlayer)
+        listeningGate = ListeningGate(this, player, serviceScope, ::promoteListening, ::finishListeningCheck, localPlayer)
+        repo.playback = listeningGate
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.size() != 1 || !events.contains(Player.EVENT_VOLUME_CHANGED)) publishToBlund()
+            }
+        })
+        serviceScope.launch { repo.listeningNotice.collect { publishToBlund() } }
         val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // Notification and lock screen show −15 / +30 beside Play; headset next/previous skip the same amounts.
         val buttons = listOf(
@@ -76,9 +203,10 @@ class PlaybackService : MediaSessionService() {
                     mediaSession: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent,
                 ): Boolean {
                     val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    val ignored = key != null && listeningGate.consumeMediaButton(key)
                     HeadphoneTrace.state(this@PlaybackService,
-                        "session.key code=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount} from=${controllerInfo.packageName}", player)
-                    return false // Preserve Media3's transport, permission checks and double-tap handling.
+                        "session.key code=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount} ignored=$ignored from=${controllerInfo.packageName}", player)
+                    return ignored
                 }
 
                 override fun onPlaybackResumption(
@@ -93,27 +221,56 @@ class PlaybackService : MediaSessionService() {
             }).build()
         repo.beforeRemoveSource = { id -> withContext(Dispatchers.Main) { if (listeningGate.sourceId == id) { listeningGate.cancel(); player.pause(); player.clearMediaItems() } } }
         repo.onPreferencesChanged = { applySpeed() }
+        repo.finishSleepStop = ::finishSleepStop
         repo.changeSleepTimer = { value ->
             updateSleepTimer()
-            sleepTimer.set(value, android.os.SystemClock.elapsedRealtime(), player.isPlaying)
-            repo.sleepTimer.value = sleepTimer.state
+            val listening = playingEpisode
+            sleepTimer.set(value, android.os.SystemClock.elapsedRealtime(), listening)
+            publishSleepTimer(listening)
         }
         repo.library.value.episode(repo.library.value.selectedEpisode)?.let { episode ->
             player.setMediaItem(repo.mediaItem(episode), episode.position)
+            if (repo.library.value.sleepStoppedAtEnd == episode.id) {
+                timerStoppedEpisode = episode.id
+                completed = episode.id
+            }
             applySpeed()
             // Deliberately restored paused. Prepare only upon an explicit play action.
         }
         player.addListener(object : Player.Listener {
             private var seekToEnd: String? = null
-            override fun onDeviceInfoChanged(deviceInfo: androidx.media3.common.DeviceInfo) { listeningGate.outputChanged() }
+            override fun onDeviceInfoChanged(deviceInfo: androidx.media3.common.DeviceInfo) {
+                listeningGate.outputChanged()
+                updateSleepTimer()
+            }
+            private fun unreadableSource(error: PlaybackException): String? {
+                val item = player.currentMediaItem ?: return null
+                val file = item.localConfiguration?.uri?.takeIf { it.scheme == "file" }?.lastPathSegment ?: return null
+                return file.takeIf {
+                    unreadableDownload(repo.library.value.episode(item.mediaId), file,
+                        player.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE, error.errorCode) != null
+                }
+            }
+            override fun onPlayerErrorChanged(error: PlaybackException?) {
+                repo.unreadableDownload.value = error?.let(::unreadableSource)?.let { player.currentMediaItem?.mediaId }
+            }
             override fun onPlayerError(error: PlaybackException) {
                 HeadphoneTrace.state(this@PlaybackService, "player.error code=${error.errorCode}", player)
+                // ExoPlayer retains playWhenReady on failure. Retry must pass the gate again.
+                if (!listeningGate.temporaryAudio) {
+                    listeningGate.finishAttempt(player.currentMediaItem?.mediaId, failedAtStart = player.currentPosition == 0L,
+                        unreadableFile = unreadableSource(error))
+                    player.pause()
+                }
                 repo.ownsAudio = false; repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
                 listeningGate.warningFailed()
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 HeadphoneTrace.state(this@PlaybackService, "player.transition reason=$reason", player)
-                if (listeningGate.temporaryAudio) return
+                if (listeningGate.temporaryAudio) {
+                    updateSleepTimer()
+                    return
+                }
                 completed = null; timerStoppedEpisode = null
                 sleepTimer.transition(mediaItem?.mediaId)
                 updateSleepTimer(); applySpeed()
@@ -122,7 +279,9 @@ class PlaybackService : MediaSessionService() {
                 HeadphoneTrace.state(this@PlaybackService, "player.playing value=$isPlaying", player)
                 repo.ownsAudio = isPlaying
                 if (!isPlaying) repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
-                updateSleepTimer(); if (!isPlaying) saveProgress()
+                updateSleepTimer()
+                // onEvents resolves sleep and writes the final position and choice together.
+                if (!isPlaying && player.playbackState != Player.STATE_ENDED) saveProgress()
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 HeadphoneTrace.state(this@PlaybackService, "player.ready value=$playWhenReady reason=$reason", player)
@@ -131,8 +290,11 @@ class PlaybackService : MediaSessionService() {
                 if (playWhenReady) timerStoppedEpisode = null
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (newPosition.positionMs < player.duration) { completed = null; timerStoppedEpisode = null }
-                saveProgress()
+                if (oldPosition.positionMs > 0) listeningGate.finishAttempt(oldPosition.mediaItem?.mediaId)
+                if (newPosition.positionMs < player.duration || newPosition.positionMs < oldPosition.positionMs) {
+                    completed = null
+                    timerStoppedEpisode = null
+                }
                 // Seeking can land at the duration without producing STATE_ENDED.
                 // Handle it after this batch of events, once the player's state is settled.
                 if (reason == Player.DISCONTINUITY_REASON_SEEK &&
@@ -140,7 +302,7 @@ class PlaybackService : MediaSessionService() {
                     newPosition.positionMs > oldPosition.positionMs &&
                     player.duration > 0 && newPosition.positionMs >= player.duration) {
                     seekToEnd = newPosition.mediaItem?.mediaId
-                }
+                } else if (player.playbackState != Player.STATE_ENDED) saveProgress()
             }
             override fun onEvents(player: Player, events: Player.Events) {
                 val soughtToEnd = seekToEnd == player.currentMediaItem?.mediaId && seekToEnd != null &&
@@ -156,11 +318,12 @@ class PlaybackService : MediaSessionService() {
                     // An earlier isPlaying callback may already have consumed duration expiry.
                     val durationExpired = updateSleepTimer()
                     val endLimit = sleepTimer.ended(id)
-                    repo.sleepTimer.value = sleepTimer.state
+                    if (endLimit) publishSleepTimer(playingEpisode)
                     if (durationExpired || endLimit || id == timerStoppedEpisode) {
+                        if (id == completed && !durationExpired && !endLimit) return
                         completed = id
                         timerStoppedEpisode = id
-                        listeningGate.cancel(); player.pause(); saveProgress()
+                        listeningGate.cancel(); player.pause(); saveProgress(sleepStop = true)
                         return
                     }
                     if (id != completed) {
@@ -174,9 +337,7 @@ class PlaybackService : MediaSessionService() {
                         if (next != null) {
                             // Switch before marking played: the old file is then no longer the source when
                             // delete-finished removes it, and playback never leaves the foreground service.
-                            val start = if (next.duration != null && next.position >= next.duration) 0 else next.position
-                            player.setMediaItem(repo.mediaItem(next), start)
-                            player.prepare(); player.play()
+                            listeningGate.loadNext(next, play = true)
                             repo.scope.launch { repo.select(next.id) }
                         } else { listeningGate.cancel(); player.pause() }
                         serviceScope.launch { withContext(Dispatchers.IO) { repo.markPlayed(id, true) } }
@@ -184,10 +345,14 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
-        serviceScope.launch { while (isActive) { delay(5000); if (player.isPlaying) saveProgress() } }
-        serviceScope.launch { while (isActive) { delay(250); updateSleepTimer() } }
+        updateSleepTimer()
+    }
+    // Once Media3 owns the foreground notification, leave its paused session and timeout intact.
+    private fun finishListeningCheck() {
+        if (!isPlaybackOngoing) stopForeground(STOP_FOREGROUND_REMOVE)
     }
     private fun promoteListening(message: String): Boolean {
+        if (isPlaybackOngoing) return true
         val channel = "listening-check"
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, uiText("Playback notices", "Uppspelningsaviseringar"), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -210,20 +375,30 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         HeadphoneTrace.state(this, "service.start action=${intent?.action}", player)
         if (intent?.action == HEADPHONE_RESUME || intent?.action == EXPLICIT_PLAY) {
+            if (intent.action == EXPLICIT_PLAY && listeningGate.warning.blocksPress) return START_NOT_STICKY
             if (!promoteListening(uiText("Checking saved playback", "Kontrollerar sparad uppspelning"))) { stopSelf(); return START_NOT_STICKY }
-            if (player.currentMediaItem == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
-            if (intent.action == HEADPHONE_RESUME) listeningGate.armHeadphones() else listeningGate.play()
+            if (player.currentMediaItem == null) { finishListeningCheck(); stopSelf(); return START_NOT_STICKY }
+            if (intent.action == HEADPHONE_RESUME) {
+                listeningGate.armHeadphones()
+                if (!player.playWhenReady && !listeningGate.warning.speaking) finishListeningCheck()
+            } else listeningGate.play()
             return START_NOT_STICKY
         }
         return super.onStartCommand(intent, flags, startId)
     }
     private fun applySpeed() { player.currentMediaItem?.mediaId?.let { id -> repo.library.value.episode(id)?.let { player.setPlaybackSpeed(repo.library.value.effective(it.podcastId).speed) } } }
-    private fun saveProgress() {
+    private fun saveProgress(sleepStop: Boolean = false) {
         val id = player.currentMediaItem?.mediaId ?: return
         if (id == ListeningGate.WARNING_ID || id == ListeningGate.READY_ID) return
         val position = player.currentPosition
+        if (position > 0) listeningGate.finishAttempt(id)
         val duration = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
-        repo.scope.launch { repo.savePosition(id, position, duration) }
+        // Preserve callback order even if a tick, stop and replay arrive in one batch.
+        val previous = progressWrite
+        progressWrite = repo.scope.launch {
+            previous?.join()
+            repo.savePosition(id, position, duration, sleepStop)
+        }
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         HeadphoneTrace.replay(this)
@@ -233,9 +408,14 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) { if (!player.playWhenReady && !repo.hasDownloads) stopSelf() }
     override fun onDestroy() {
         HeadphoneTrace.state(this, "service.destroy", player)
-        saveProgress(); listeningGate.release(); repo.beforeRemoveSource = null; repo.onPreferencesChanged = null
+        blund.close()
+        saveProgress(); listeningGate.release(); repo.playback = null; repo.beforeRemoveSource = null; repo.onPreferencesChanged = null
         sleepTimer.set(SleepTimerState(), android.os.SystemClock.elapsedRealtime(), false)
         repo.changeSleepTimer = null; repo.sleepTimer.value = SleepTimerState()
+        repo.finishSleepStop = null
+        repo.unreadableDownload.value = null
+        repo.outputLock?.release()
+        repo.outputLock = null
         session?.release(); player.release(); serviceScope.cancel(); super.onDestroy()
         repo.ownsAudio = false; repo.ownAudioEndedAt = android.os.SystemClock.elapsedRealtime()
     }
@@ -248,9 +428,16 @@ class PlaybackService : MediaSessionService() {
 /** One episode at a time, so "next" and "previous" (headset, car, watch) mean skip forward and back. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 private class SkippingPlayer(player: Player, private val gate: ListeningGate, private val trace: (String) -> Unit) : ForwardingPlayer(player) {
+    override fun prepare() { gate.refreshDownload(); super.prepare() }
     override fun play() { trace("command.play"); gate.play() }
     override fun setPlayWhenReady(playWhenReady: Boolean) { trace("command.ready value=$playWhenReady"); if (playWhenReady) gate.play() else pause() }
-    override fun pause() { trace("command.pause"); gate.cancel(); super.pause() }
+    override fun pause() {
+        trace("command.pause")
+        // Bluetooth controllers can also send Pause directly, without a media key event.
+        if (gate.warning.blocksPress) return
+        gate.cancel()
+        super.pause()
+    }
     override fun stop() { trace("command.stop"); gate.cancel(); super.stop() }
     private val skips = intArrayOf(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
     override fun seekToNext() = seekForward()
@@ -261,16 +448,30 @@ private class SkippingPlayer(player: Player, private val gate: ListeningGate, pr
     override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon().addAll(*skips).build()
 }
 
+internal fun Flow<Map<String, DownloadProgress>>.downloadNotifications(): Flow<String> =
+    map { progress ->
+        when (val count = progress.size) {
+            0 -> null
+            1 -> uiText("Downloading episode", "Hämtar avsnitt")
+            else -> if (AppLanguage.swedish) "Hämtar $count avsnitt" else "Downloading $count episodes"
+        }
+    }.distinctUntilChanged().filterNotNull()
+
 class AudioDownloadService : Service() {
     private val channel = "podcast-downloads"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var latestStartId: Int? = null
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, uiText("Episode downloads", "Hämtning av avsnitt"), NotificationManager.IMPORTANCE_LOW))
         startForeground(602, notification(uiText("Downloading audio…", "Hämtar ljud…")))
         scope.launch {
-            repository.downloads.collect { progress ->
-                if (progress.isNotEmpty()) getSystemService(NotificationManager::class.java).notify(602, notification(if (progress.size == 1) uiText("Downloading episode", "Hämtar avsnitt") else (if (AppLanguage.swedish) "Hämtar ${progress.size} avsnitt" else "Downloading ${progress.size} episodes")))
+            // The final transfer can belong to RefreshJob instead of this service.
+            repository.downloadsRunning.collect { active -> if (!active) finishIfIdle() }
+        }
+        scope.launch {
+            repository.downloads.downloadNotifications().collect { text ->
+                getSystemService(NotificationManager::class.java).notify(602, notification(text))
             }
         }
     }
@@ -279,10 +480,14 @@ class AudioDownloadService : Service() {
         return NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_podcasts).setContentTitle(getString(R.string.app_name)).setContentText(text).setOngoing(true).setContentIntent(open).setProgress(0, 0, true).build()
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val id = intent?.getStringExtra("episode")
-        if (id != null) repository.download(id) { scope.launch { if (!repository.hasDownloads) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } } }
-        else if (!repository.hasDownloads) stopSelf()
+        latestStartId = startId
+        intent?.getStringExtra("episode")?.let { repository.download(it) }
+        finishIfIdle()
         return START_NOT_STICKY
+    }
+    private fun finishIfIdle() {
+        val startId = latestStartId ?: return
+        if (!repository.hasDownloads && stopSelfResult(startId)) stopForeground(STOP_FOREGROUND_REMOVE)
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { scope.cancel(); super.onDestroy() }

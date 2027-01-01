@@ -3,6 +3,28 @@ package dev.kalle.podcasts
 /** Session-only listening limit. Monotonic wall time is independent of playback speed. */
 data class SleepTimerState(val remainingMs: Long? = null, val episodeId: String? = null) {
     val active get() = remainingMs != null || episodeId != null
+    val shortLabel: String? get() = when {
+        remainingMs != null && remainingMs >= 60_000 -> "${(remainingMs + 59_999) / 60_000}m"
+        remainingMs != null -> "${(remainingMs + 999) / 1_000}s"
+        episodeId != null -> uiText("End", "Slut")
+        else -> null
+    }
+}
+
+/** An explicit choice for the currently stopped episode. Never infer a sleep stop
+ * from a saved position, an ordinary pause or a seek to the end. */
+internal data class SleepFinish(val episodeId: String, val nextId: String?, val removesDownload: Boolean)
+
+internal fun Library.validatedSleepStop(): Library {
+    val id = sleepStoppedAtEnd ?: return this
+    return if (id == selectedEpisode && episode(id)?.played == false) this else copy(sleepStoppedAtEnd = null)
+}
+
+internal fun Library.sleepFinish(stoppedAtEnd: String? = sleepStoppedAtEnd): SleepFinish? {
+    if (stoppedAtEnd == null || stoppedAtEnd != selectedEpisode) return null
+    val episode = episode(stoppedAtEnd)?.takeUnless { it.played } ?: return null
+    val next = if (preferences.playNext) nextDownloaded(episode.id) else null
+    return SleepFinish(episode.id, next?.id, episode.localFile != null && effective(episode.podcastId).deleteFinished)
 }
 
 class SleepTimer {

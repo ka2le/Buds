@@ -34,6 +34,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
@@ -69,23 +70,40 @@ import kotlin.math.roundToInt
 
 // ---- Mini player ---------------------------------------------------------------------------------
 
-/** Always at the bottom once something is selected. The cover rides up over the bar's edge. */
-@Composable fun MiniPlayer(episode: Episode, podcast: Podcast?, player: PlayerSnapshot, expand: () -> Unit, toggle: () -> Unit, listeningNotice: String? = null, openPodcast: (() -> Unit)? = null) {
+/**
+ * Always at the bottom once something is selected. The cover rides up over the bar's edge, and the
+ * episode's time line runs along that edge from the cover, so its first minutes are never hidden behind it.
+ */
+@Composable fun MiniPlayer(episode: Episode, podcast: Podcast?, player: PlayerSnapshot, expand: () -> Unit, toggle: () -> Unit, listeningNotice: String? = null, openPodcast: (() -> Unit)? = null, sleepTimer: SleepTimerState = SleepTimerState()) {
     val current = player.id == episode.id
     val position = if (current) player.position else episode.position
     val total = (if (current) player.duration else null) ?: episode.duration
+    // The bar keeps its height, so a second title line and the time left appear only where they fit.
+    val roomy = LocalDensity.current.fontScale <= 1.3f
     Column(Modifier.fillMaxWidth().background(Chrome).navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(2.dp).background(Hairline)) {
-            if (total != null && total > 0) Box(Modifier.fillMaxWidth((position.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(TimeBlue))
+            if (total != null && total > 0) BeanProgress(position.toFloat() / total, Modifier.padding(start = 90.dp, end = 16.dp).fillMaxSize(), bean = 15.dp, cut = Chrome)
         }
         Row(Modifier.fillMaxWidth().height(78.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = uiText("Expand player", "Visa hela spelaren"), onClick = expand).padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = uiText("Expand player", "Visa hela spelaren"), onClick = expand).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(podcast?.artwork ?: episode.artwork, podcast?.title ?: episode.title, Modifier.align(Alignment.Top).offset(y = (-12).dp).size(66.dp).shadow(12.dp, PodMedium)
                     .then(if (podcast != null && openPodcast != null) Modifier.clip(PodMedium).clickable(onClickLabel = (if (AppLanguage.swedish) "Öppna ${podcast.title}" else "Open ${podcast.title}"), role = Role.Button, onClick = openPodcast).semantics { contentDescription = (if (AppLanguage.swedish) "Öppna ${podcast.title}" else "Open ${podcast.title}") } else Modifier), PodMedium)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(episode.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(episode.title, maxLines = if (roomy) 2 else 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(clock(position), color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp, style = Figures)
+                        sleepTimer.shortLabel?.let { label ->
+                            Glyph(Mark.Sleep, TimeBlue, Modifier.padding(start = 8.dp, end = 3.dp).size(14.dp))
+                            Text(label, Modifier.semantics { contentDescription = sleepTimer.accessibleLabel() },
+                                color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, style = Figures)
+                        }
+                        // Same pair of times as the full player. A running sleep timer needs the space more.
+                        if (roomy && !sleepTimer.active && total != null && total > 0) {
+                            val left = clock((total - position).coerceAtLeast(0L))
+                            Spacer(Modifier.weight(1f))
+                            Text("−$left", Modifier.semantics { contentDescription = if (AppLanguage.swedish) "$left kvar" else "$left remaining" },
+                                color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, style = Figures)
+                        }
                     }
                 }
             }
@@ -102,12 +120,14 @@ import kotlin.math.roundToInt
  * art, title, podcast link and notes in the middle; transport and the seek line at the bottom.
  * Pull down to collapse.
  */
-@Composable fun FullPlayer(
+@Composable internal fun FullPlayer(
     episode: Episode, podcast: Podcast?, speed: Float, defaultSpeed: Float, customSpeed: Boolean, player: PlayerSnapshot, download: DownloadProgress?,
-    actions: EpisodeActions, collapse: () -> Unit, changeSpeed: (Float) -> Unit, resetSpeed: () -> Unit, openSettings: () -> Unit, retry: () -> Unit, seekTo: (Long) -> Unit,
+    actions: EpisodeActions, deleteDownload: () -> Unit, collapse: () -> Unit, changeSpeed: (Float) -> Unit, resetSpeed: () -> Unit, openSettings: () -> Unit, retry: () -> Unit, seekTo: (Long) -> Unit,
     sleepTimer: SleepTimerState, changeSleepTimer: (SleepTimerState) -> Unit, timerAvailable: Boolean,
     listeningNotice: String? = null,
     returnPoint: Long? = null, changeReturnPoint: (Long?) -> Unit = {},
+    skipBy: ((Long) -> Long?)? = null,
+    sleepFinish: SleepFinish? = null, finishSleepStop: (SleepFinish) -> Unit = {},
 ) {
     val current = player.id == episode.id
     val total = (if (current) player.duration else null) ?: episode.duration
@@ -119,6 +139,7 @@ import kotlin.math.roundToInt
     val noteStates by notesClient.state.collectAsState()
     val notes = podcast?.let { noteStates[it.id] }
     var selectedNote by rememberSaveable(episode.id) { mutableStateOf<String?>(null) }
+    var acceptedNote by rememberSaveable(episode.id) { mutableStateOf<String?>(null) }
     var restoredEditor by rememberSaveable(episode.id) { mutableStateOf(false) }
     LaunchedEffect(notes != null) {
         if (!restoredEditor && notes != null) {
@@ -150,15 +171,16 @@ import kotlin.math.roundToInt
         } catch (e: Exception) { noteError = e.localizedMessage ?: uiText("Could not change clip range", "Det gick inte att ändra klippets längd") }
     }
     fun seek(delta: Long) {
-        val at = (position + delta).coerceIn(0L, total ?: Long.MAX_VALUE)
+        val at = if (skipBy != null) skipBy(delta) ?: return
+            else (position + delta).coerceIn(0L, total ?: Long.MAX_VALUE).also(seekTo)
         followingClip = true
-        include(at); seekTo(at); persistRange()
+        include(at); persistRange()
     }
     fun acceptComment() {
         if (podcast == null) return
         val id = prepareComment?.invoke(rangePreview) ?: return
         try {
-            notesClient.finish(podcast, id); selectedNote = null; rangePreview = null
+            notesClient.finish(podcast, id); acceptedNote = id; selectedNote = null; rangePreview = null
             noteFocus.clearFocus(); noteKeyboard?.hide(); noteError = null
         } catch (e: Exception) { noteError = e.localizedMessage ?: uiText("Could not accept comment", "Det gick inte att godkänna kommentaren") }
     }
@@ -204,11 +226,18 @@ import kotlin.math.roundToInt
             Tool(Mark.Collapse, uiText("Collapse player", "Minimera spelaren"), onClick = collapse)
             Buds()
             Spacer(Modifier.weight(1f))
-            if (podcast != null) Tool(Mark.Comment, if (editing) uiText("Accept and close comment", "Godkänn och stäng kommentaren") else uiText("Add comment", "Lägg till kommentar"), tint = if (editing) Orange else Ink) {
-                if (editing) acceptComment() else try {
-                    selectedNote = notesClient.add(podcast, episode, position, editing = true, duration = total)
-                    noteError = null
-                } catch (e: Exception) { noteError = e.localizedMessage ?: uiText("Could not add comment", "Det gick inte att lägga till kommentaren") }
+            if (podcast != null) {
+                val label = when {
+                    editing -> uiText("Accept and close comment", "Godkänn och stäng kommentaren")
+                    notes?.error != null -> uiText("Add comment on this phone", "Lägg till kommentar på telefonen") + " · " + notes.connectionMessage
+                    else -> uiText("Add comment", "Lägg till kommentar")
+                }
+                Tool(Mark.Comment, label, tint = if (editing) Orange else Ink) {
+                    if (editing) acceptComment() else try {
+                        selectedNote = notesClient.add(podcast, episode, position, editing = true, duration = total)
+                        noteError = null
+                    } catch (e: Exception) { noteError = e.localizedMessage ?: uiText("Could not add comment", "Det gick inte att lägga till kommentaren") }
+                }
             }
             SleepTimerControl(sleepTimer, episode.id, timerAvailable, changeSleepTimer)
             SpeedChip(speed, defaultSpeed, customSpeed, podcast?.title, changeSpeed, resetSpeed)
@@ -216,9 +245,10 @@ import kotlin.math.roundToInt
                 Tool(Mark.Settings, uiText("Episode settings", "Avsnittsinställningar")) { menu = !menu }
                 DropdownMenu(menu, { menu = false }, modifier = Modifier.widthIn(max = 300.dp)) {
                     podcast?.let { MenuItem((if (AppLanguage.swedish) "Gå till ${it.title}" else "Go to ${it.title}")) { menu = false; actions.openPodcast(it.id, episode.id) } }
+                    MenuItem(uiText("Open in Blund", "Öppna i Blund")) { menu = false; actions.openBlund(episode) }
                     MenuItem(uiText("Podcast settings", "Poddinställningar")) { menu = false; openSettings() }
                     when {
-                        episode.localFile != null -> MenuItem(uiText("Delete download", "Ta bort hämtning"), danger = true) { menu = false; actions.deleteDownload(episode) }
+                        episode.localFile != null -> MenuItem(uiText("Delete download", "Ta bort hämtning"), danger = true) { menu = false; deleteDownload() }
                         download != null -> MenuItem(uiText("Cancel download", "Avbryt hämtning")) { menu = false; actions.cancelDownload(episode) }
                         else -> MenuItem(uiText("Download", "Hämta")) { menu = false; actions.download(episode) }
                     }
@@ -232,11 +262,14 @@ import kotlin.math.roundToInt
             val contentScroll = rememberScrollState()
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val cover = minOf(maxWidth - 56.dp, maxHeight * .64f / fontScale).coerceAtLeast(120.dp)
-            Column(Modifier.fillMaxSize().nestedScroll(connection).verticalScroll(contentScroll).padding(horizontal = if (compact) 12.dp else 24.dp, vertical = if (compact) 4.dp else 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // The cover hangs from the bar, as in its feed: the bar's black scrolls away with it.
+            Column(Modifier.fillMaxSize().nestedScroll(connection).verticalScroll(contentScroll)
+                .drawBehind { if (!compact) drawRect(Chrome, size = size.copy(height = HangBand.toPx())) }
+                .padding(start = if (compact) 12.dp else 24.dp, end = if (compact) 12.dp else 24.dp, top = if (compact) 4.dp else 0.dp, bottom = if (compact) 4.dp else 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!compact) Artwork(episode.artwork ?: podcast?.artwork, episode.title, Modifier.size(cover).shadow(18.dp, PodLarge)
                     .then(podcast?.let { p -> Modifier.clip(PodLarge).clickable(onClickLabel = (if (AppLanguage.swedish) "Öppna ${p.title}" else "Open ${p.title}"), role = Role.Button) { actions.openPodcast(p.id, episode.id) }
                         .semantics { contentDescription = (if (AppLanguage.swedish) "Öppna ${p.title}" else "Open ${p.title}") } } ?: Modifier), PodLarge)
-                Text(episode.title, Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 22.dp),
+                Text(episode.title, Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 18.dp),
                     fontSize = if (compact) 16.sp else 22.sp, lineHeight = if (compact) 21.sp else 28.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                 podcast?.let { p -> PodcastNotes(p, episode, position, { at ->
@@ -244,7 +277,9 @@ import kotlin.math.roundToInt
                     followingClip = false
                     seekTo(at)
                 }, notesViewportHeight, editingId, { selectedNote = it; rangePreview = null },
-                    rangePreview, total, registerCommit = { prepareComment = it }, accepted = { selectedNote = null; rangePreview = null }, centerEditor = { row ->
+                    rangePreview, total, registerCommit = { prepareComment = it },
+                    accepted = { acceptedNote = it }, revealAccepted = acceptedNote, revealed = { acceptedNote = null },
+                    centerEditor = { row ->
                         contentBounds?.let { viewport ->
                             contentScroll.scrollTo((contentScroll.value + row.center.y - viewport.center.y).roundToInt().coerceIn(0, contentScroll.maxValue))
                         }
@@ -262,6 +297,15 @@ import kotlin.math.roundToInt
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = if (compact) 0.dp else 12.dp)) {
             listeningNotice?.let { ListeningNotice(it, Modifier.padding(vertical = 6.dp)) }
+            if (sleepFinish != null && !editing && !compact) {
+                val stopped = uiText("Sleep timer ended. Play starts over.", "Insomningstimern har gått ut. Spela upp från början.")
+                val removal = if (sleepFinish.removesDownload) uiText(" Finishing deletes this download.", " Om du avslutar tas hämtningen bort.") else ""
+                HorizontalDivider(color = Hairline)
+                Text(stopped + removal, Modifier.fillMaxWidth().padding(top = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 19.sp)
+                TextButton({ finishSleepStop(sleepFinish) }, Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(if (sleepFinish.nextId != null) uiText("Finish and continue", "Avsluta och fortsätt") else uiText("Finish episode", "Avsluta avsnittet"), color = Orange)
+                }
+            }
             if (current && player.error != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Mark.Warning, Danger, Modifier.size(18.dp))
                 Text(player.error, Modifier.weight(1f).padding(start = 8.dp), color = Danger, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -279,6 +323,15 @@ import kotlin.math.roundToInt
                     }, enabled = history.canUndo, modifier = Modifier.semantics { contentDescription = uiText("Undo comment deletion", "Ångra borttagningen av kommentaren") }) { Text(uiText("Undo", "Ångra"), color = if (history.canUndo) Orange else Muted) }
                 }
             }
+            @Composable fun ReturnAction() {
+                returnPoint?.let { origin ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ followingClip = false; seekTo(origin); changeReturnPoint(null) }) { Text((if (AppLanguage.swedish) "Tillbaka till ${clock(origin)}" else "Return to ${clock(origin)}"), color = TimeBlue) }
+                        Tool(Mark.Close, uiText("Dismiss return point", "Ta bort återgångspunkten")) { changeReturnPoint(null) }
+                    }
+                }
+            }
+            if (!compact) ReturnAction()
             if (compact) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SkipButton(15, false, size = 48.dp) { seek(-15_000) }
                 PlayPause(current && player.playing, 48.dp, busy = current && player.buffering) { actions.toggle(episode) }
@@ -301,12 +354,7 @@ import kotlin.math.roundToInt
                     SkipButton(60, true, size = 48.dp, color = Muted) { seek(60_000) }
                 }
             }
-            returnPoint?.let { origin ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ followingClip = false; seekTo(origin); changeReturnPoint(null) }) { Text((if (AppLanguage.swedish) "Tillbaka till ${clock(origin)}" else "Return to ${clock(origin)}"), color = TimeBlue) }
-                    Tool(Mark.Close, uiText("Dismiss return point", "Ta bort återgångspunkten")) { changeReturnPoint(null) }
-                }
-            }
+            if (compact) ReturnAction()
             if (total != null && total > 0) {
                 val shown = if (seeking) preview.toLong() else position
                 if (editing && clipWindow != null && podcast != null && editingId != null) {
@@ -345,13 +393,17 @@ import kotlin.math.roundToInt
     }
 }
 
+private fun SleepTimerState.valueLabel() = remainingMs?.let { clock(((it + 999) / 1000) * 1000) }
+    ?: if (episodeId != null) uiText("End of episode", "När avsnittet tar slut") else uiText("Off", "Av")
+private fun SleepTimerState.accessibleLabel() = uiText("Sleep timer", "Insomningstimer") + " · " + valueLabel()
+
 /** Timer choices share the top-bar icon and stay available with the keyboard open. */
 @Composable private fun SleepTimerControl(state: SleepTimerState, episodeId: String, available: Boolean, change: (SleepTimerState) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val value = state.remainingMs?.let { clock(((it + 999) / 1000) * 1000) }
-        ?: if (state.episodeId != null) uiText("End of episode", "När avsnittet tar slut") else uiText("Off", "Av")
+    val value = state.valueLabel()
     Box {
-        Tool(Mark.Sleep, (if (AppLanguage.swedish) "Insomningstimer · $value" else "Sleep timer · $value"), Modifier.semantics { stateDescription = value }, tint = if (state.active) TimeBlue else Ink) { expanded = !expanded }
+        Tool(Mark.Sleep, state.accessibleLabel(), Modifier.semantics { stateDescription = value },
+            tint = if (state.active) TimeBlue else Ink, caption = state.shortLabel) { expanded = !expanded }
         DropdownMenu(expanded, { expanded = false }) {
             if (state.active) Text(value, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = TimeBlue, style = Figures)
             if (!available) Text(uiText("Connect the player to set a timer.", "Anslut spelaren för att ställa in en timer."), Modifier.padding(16.dp), color = Muted, fontSize = 14.sp)
@@ -433,14 +485,21 @@ import kotlin.math.roundToInt
     }
 }
 
-/** Seek line: thick enough to read, a slim upright thumb like a needle. Previews while dragging; seeks on release. */
+/**
+ * Seek line, led by the same bean as every other time line. Trimming a clip needs an exact edge beside the
+ * grips, so there the thumb is a slim needle. Previews while dragging; seeks on release.
+ */
 @Composable private fun SeekBar(value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit, finished: () -> Unit, compact: Boolean = false, modifier: Modifier = Modifier, selection: ClipWindow? = null) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val interaction = remember { MutableInteractionSource() }
-    val colors = SliderDefaults.colors(thumbColor = TimeBlue, activeTrackColor = TimeBlue, inactiveTrackColor = Raised, activeTickColor = TimeBlue, inactiveTickColor = Raised)
+    val colors = SliderDefaults.colors(thumbColor = TimeBlue, activeTrackColor = TimeBlue, inactiveTrackColor = Hairline, activeTickColor = TimeBlue, inactiveTickColor = Hairline)
     Slider(value = value, onValueChange = change, onValueChangeFinished = finished, valueRange = range, interactionSource = interaction, colors = colors,
         modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = if (compact) 0.dp else 8.dp).semantics { contentDescription = uiText("Episode position", "Position i avsnittet") },
-        thumb = { Box(Modifier.size(width = 6.dp, height = 26.dp).background(TimeBlue, RoundedCornerShape(3.dp))) },
+        thumb = {
+            // The bean is drawn past the needle's measured size, so the line and its touch mapping stay the same.
+            if (selection == null) Canvas(Modifier.size(width = 6.dp, height = 26.dp)) { playhead(center, 30.dp.toPx(), rtl, Background) }
+            else Box(Modifier.size(width = 6.dp, height = 26.dp).background(TimeBlue, RoundedCornerShape(3.dp)))
+        },
         track = { SliderDefaults.Track(it, Modifier.height(5.dp).drawBehind {
             selection?.takeIf { it.hasAudio }?.let { clip ->
                 val extent = range.endInclusive - range.start
@@ -462,9 +521,21 @@ import kotlin.math.roundToInt
         }
         DropdownMenu(open, { open = false }, shape = PodMedium, containerColor = Raised) {
             Column(Modifier.width(296.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(podcastTitle?.let { (if (AppLanguage.swedish) "Hastighet för $it" else "Speed for $it") } ?: uiText("Playback speed", "Uppspelningshastighet"), Modifier.weight(1f).padding(vertical = 8.dp), color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (custom) TextButton(reset, shape = PodSmall, contentPadding = PaddingValues(horizontal = 8.dp)) { Text((if (AppLanguage.swedish) "Använd standard (${speedLabel(defaultSpeed)})" else "Use default (${speedLabel(defaultSpeed)})"), color = Orange, fontSize = 13.sp) }
+                // Measure both headers, placing only the active one. The title gets
+                // the entire width when inherited and the stepper never moves.
+                Layout(content = {
+                    for (withReset in listOf(false, true)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(podcastTitle?.let { (if (AppLanguage.swedish) "Hastighet för $it" else "Speed for $it") } ?: uiText("Playback speed", "Uppspelningshastighet"), Modifier.weight(1f).padding(vertical = 8.dp), color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (withReset) TextButton(reset, enabled = custom, shape = PodSmall, contentPadding = PaddingValues(horizontal = 8.dp)) { Text((if (AppLanguage.swedish) "Använd standard (${speedLabel(defaultSpeed)})" else "Use default (${speedLabel(defaultSpeed)})"), color = Orange, fontSize = 13.sp) }
+                        }
+                    }
+                }) { headers, constraints ->
+                    val inherited = headers[0].measure(constraints)
+                    val overridden = headers[1].measure(constraints)
+                    val height = maxOf(inherited.height, overridden.height)
+                    val active = if (custom) overridden else inherited
+                    layout(active.width, height) { active.placeRelative(0, (height - active.height) / 2) }
                 }
                 SpeedControl(speed, change)
             }

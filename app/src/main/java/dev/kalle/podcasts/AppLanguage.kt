@@ -80,7 +80,10 @@ internal fun String.hasAndroidSettingsAction() =
 
 // Existing libraries store the last failure as text. Render known errors in the
 // current language without changing the saved record or raw server diagnostics.
-internal fun storedErrorText(value: String): String = when (value) {
+internal fun storedErrorText(value: String): String = knownErrorText(value) ?: value
+
+private fun knownErrorText(value: String): String? = when (value) {
+    WEBPAGE_EN, WEBPAGE_SV -> uiText(WEBPAGE_EN, WEBPAGE_SV)
     "This cover image is larger than 16 MB.", "Omslagsbilden är större än 16 MB." -> uiText("This cover image is larger than 16 MB.", "Omslagsbilden är större än 16 MB.")
     "Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte." -> uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.")
     "This URL is not an RSS or Atom feed.", "Adressen leder inte till ett RSS- eller Atomflöde." -> uiText("This URL is not an RSS or Atom feed.", "Adressen leder inte till ett RSS- eller Atomflöde.")
@@ -94,5 +97,29 @@ internal fun storedErrorText(value: String): String = when (value) {
     "The audio download was incomplete.", "Hela ljudfilen kunde inte hämtas." -> uiText("The audio download was incomplete.", "Hela ljudfilen kunde inte hämtas.")
     "Could not store downloaded audio.", "Det gick inte att spara ljudfilen." -> uiText("Could not store downloaded audio.", "Det gick inte att spara ljudfilen.")
     "Download failed. Retry.", "Hämtningen misslyckades. Försök igen." -> uiText("Download failed. Retry.", "Hämtningen misslyckades. Försök igen.")
-    else -> value
+    else -> null
 }
+
+internal data class LibraryFailure(val message: String, val details: String? = null)
+
+/** Separate instructions Buds wrote from diagnostics supplied by Android or a server. */
+internal fun libraryFailure(value: String, operation: String): LibraryFailure {
+    knownErrorText(value)?.let { return LibraryFailure(it) }
+    val reason = value.removePrefix("Could not read this RSS or Atom feed. ")
+        .removePrefix("Det gick inte att läsa RSS- eller Atomflödet. ")
+    if (reason != value) {
+        knownErrorText(reason)?.let { return LibraryFailure(it) }
+        return LibraryFailure(uiText("Could not read this RSS or Atom feed.", "Det gick inte att läsa RSS- eller Atomflödet."), reason.takeIf { it.isNotBlank() })
+    }
+    if (value.startsWith("Download could not start. Open Podcasts and retry.") ||
+        value.startsWith("Hämtningen kunde inte starta. Öppna Buds och försök igen.")) {
+        return LibraryFailure(uiText("Download couldn’t start. Open Buds and retry.", "Hämtningen kunde inte starta. Öppna Buds och försök igen."), value)
+    }
+    if (value.startsWith("Too many redirects (") || value.startsWith("För många omdirigeringar (")) {
+        return LibraryFailure(uiText("Too many redirects.", "För många omdirigeringar."), value)
+    }
+    val http = httpStatus.find(value)?.value
+    return LibraryFailure(if (http == null) operation else "$operation ($http)", value.takeIf { it.isNotBlank() })
+}
+
+private val httpStatus = Regex("""\bHTTP [1-5]\d\d\b""")

@@ -128,6 +128,7 @@ internal data class AudioOutputLevel(val value: Int, val maximum: Int, val key: 
         onDispose { lifecycle.removeObserver(observer) }
     }
     val outputs = remember(context, permission) { OutputDevices(context) }
+    LaunchedEffect(outputs) { context.repository.lockedDevice.collect { outputs.refresh() } }
     DisposableEffect(outputs, lifecycle) {
         val observer = LifecycleEventObserver { _, event -> when (event) {
             Lifecycle.Event.ON_START -> outputs.start()

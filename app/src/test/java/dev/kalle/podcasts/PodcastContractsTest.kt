@@ -5,6 +5,98 @@ import org.junit.Test
 
 class PodcastContractsTest {
     private val podcast = Podcast("show", "https://example.com/rss", "Show")
+
+    @Test fun expansionOnlyRevealsMissingPixelsAndKeepsTheActionIfPossible() {
+        assertEquals(0, expansionScroll(top = 120, titleInset = 0, detailBottom = 280, viewport = 800))
+        assertEquals(0, expansionScroll(520, 0, 280, 800))
+        assertEquals(21, expansionScroll(541, 0, 280, 800))
+        assertEquals(171, expansionScroll(541, 150, 430, 800))
+        assertEquals(491, expansionScroll(300, 210, 991, 800))
+        assertEquals(510, expansionScroll(300, 210, 1200, 800))
+        assertEquals(-16, expansionScroll(-16, 0, 280, 800))
+    }
+
+    @Test fun downloadedTitleCollisionNeedsTwoShowsAndGoesAwayWithTheSecondFile() {
+        val main = Episode("a", "main", "a", "First light", "", "", localFile = "a.audio")
+        val another = main.copy(id = "b", localFile = "b.audio")
+        val unique = main.copy(id = "c", title = "Ferry at dawn", localFile = "c.audio")
+        val extra = main.copy(id = "d", podcastId = "extra", localFile = "d.audio", played = true)
+        val episodes = listOf(main, another, unique, extra)
+        val library = Library(episodes = episodes)
+        assertEquals(setOf("First light"), library.downloaded().titlesSharedAcrossShows())
+        val removed = library.copy(episodes = episodes.dropLast(1) + extra.copy(localFile = null))
+        assertTrue(removed.downloaded().titlesSharedAcrossShows().isEmpty())
+    }
+
+    @Test fun playerDeleteSelectsInPodcastOrderEvenWhenAutoplayAndCleanupAreOff() {
+        val current = Episode("a", "show", "a", "A", "", "", localFile = "a.audio")
+        val oldest = current.copy(id = "b", published = 1, localFile = "b.audio")
+        val newest = current.copy(id = "c", published = 2, localFile = "c.audio", position = 12_000)
+        val library = Library(
+            preferences = Preferences(playNext = false, deleteFinished = false),
+            podcasts = listOf(podcast.copy(overrides = Overrides(order = EpisodeOrder.NEWEST))),
+            episodes = listOf(current, oldest, newest, current.copy(id = "d", published = 3, localFile = null),
+                current.copy(id = "e", published = 4, localFile = "e.audio", played = true)),
+            selectedEpisode = "a", sleepStoppedAtEnd = "a",
+        )
+        val changed = library.afterPlayerDelete("a")
+        assertEquals("c", changed.selectedEpisode)
+        assertEquals(newest, changed.episode(changed.selectedEpisode))
+        assertEquals(current.copy(played = true, localFile = null), changed.episode("a"))
+        assertNull(changed.sleepStoppedAtEnd)
+        assertSame(changed, changed.afterPlayerDelete("a"))
+        assertSame(changed, changed.afterPlayerDelete("b"))
+        assertEquals("b", changed.afterPlayerDelete("c").selectedEpisode)
+    }
+
+    @Test fun deletingLastDownloadClearsThePlayerAndLeavesThePodcastEmptyEvenInAGroup() {
+        val current = Episode("a", "show", "a", "A", "", "", localFile = "a.audio")
+        val other = current.copy(id = "b", podcastId = "other", localFile = "b.audio")
+        val library = Library(podcasts = listOf(podcast, podcast.copy(id = "other")),
+            episodes = listOf(current, other), selectedEpisode = "a",
+            playbackGroups = listOf(listOf("other", "show")), pendingDeletes = listOf("a"))
+        assertEquals(other, library.nextDownloaded("a"))
+        val changed = library.afterPlayerDelete("a")
+        assertNull(changed.selectedEpisode)
+        assertTrue(changed.visibleEpisodes(podcast).isEmpty())
+        assertTrue(changed.pendingDeletes.isEmpty())
+        assertEquals(listOf(other), changed.downloaded())
+        assertEquals("a", changed.visibleEpisodes(podcast.copy(hidePlayed = false)).single().id)
+    }
+
+    @Test fun selectionKeepsJustItsOwnFilteredRowsInFeedOrderUntilDeselected() {
+        val current = Episode("a", "show", "a", "A", "", "", published = 20)
+        val hidden = current.copy(id = "b", played = true, published = 10)
+        val saved = current.copy(id = "c", localFile = "c.audio", published = 30)
+        val other = hidden.copy(id = "d", podcastId = "other")
+        val library = Library(podcasts = listOf(podcast), episodes = listOf(saved, hidden, other, current))
+        val selected = setOf("a", "d")
+        val changed = library.markSelected(selected, true)
+        assertEquals(listOf("a", "c"), changed.visibleEpisodes(podcast, selected).map { it.id })
+        assertEquals(listOf("c", "a"), changed.globalOrder(EpisodeOrder.NEWEST, false).visibleEpisodes(podcast, selected).map { it.id })
+        assertEquals(listOf(saved), changed.visibleEpisodes(podcast))
+        assertEquals(saved, changed.nextDownloaded("a"))
+        assertEquals(3, changed.visibleEpisodes(podcast.copy(hidePlayed = false), selected).size)
+        assertEquals(library.visibleEpisodes(podcast), changed.markSelected(selected, false).visibleEpisodes(podcast))
+        val alone = changed.copy(episodes = listOf(changed.episode("a")!!))
+        assertEquals("a", alone.visibleEpisodes(podcast, selected).single().id)
+        assertTrue(alone.visibleEpisodes(podcast).isEmpty())
+    }
+
+    @Test fun partLabelsRequireAdjacentSiblingsWithMatchingOpeningsAndExplicitNumbers() {
+        val a = Episode("a", "show", "a", "The old market — Part 1", "", "")
+        val b = a.copy(id = "b", title = "The old market — Part 2")
+        for (pair in listOf(listOf(a, b), listOf(b, a), listOf(a, b).map { it.copy(title = it.title.replace("Part", "Del")) })) {
+            assertEquals(pair[1].title, pair.neighboringPart(0)?.neighbor)
+            assertEquals(pair[0].title, pair.neighboringPart(1)?.neighbor)
+        }
+        assertNull(listOf(a, a).neighboringPart(0))
+        assertNull(listOf(a, b.copy(podcastId = "different")).neighboringPart(0))
+        assertNull(listOf(a, b.copy(title = "2. " + b.title)).neighboringPart(0))
+        assertNull(listOf(a, b.copy(title = "Rain"), b).neighboringPart(0))
+        assertNull(listOf(a, b).map { it.copy(title = it.title.replace("Part ", "")) }.neighboringPart(1))
+    }
+
     private fun raw(identity: String = "one", published: Long = 100) = ParsedEpisode(identity, "Episode", "Description", "https://example.com/$identity.mp3", null, published, 60000)
     @Test fun rssNamespacesRelativeUrlsAndHtml() {
         val rss = """<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Field &amp; Notes</title><description>Words</description><itunes:image href="../art.png"/><item><guid>stable</guid><title>One</title><description><![CDATA[<p>Hello &amp; world</p><br>Next]]></description><pubDate>Mon, 30 Nov 2026 12:00:00 +0000</pubDate><itunes:duration>1:02:03</itunes:duration><enclosure type="audio/mpeg" url="../audio.mp3"/><itunes:image href="/episode.png"/></item></channel></rss>"""
@@ -110,6 +202,9 @@ class PodcastContractsTest {
         assertEquals(setOf(id("b"), id("a")), episodeRange(newest, id("b"), above = false))
         assertEquals(setOf(id("a")), episodeRange(oldest, id("a"), above = true))
         assertEquals(setOf(id("c")), episodeRange(oldest, id("c"), above = false))
+        val single = oldest.take(1)
+        assertEquals(setOf(id("a")), episodeRange(single, id("a"), above = true))
+        assertEquals(setOf(id("a")), episodeRange(single, id("a"), above = false))
         assertTrue(episodeRange(oldest, "missing", above = true).isEmpty())
         assertTrue(episodeRange(emptyList(), id("b"), above = false).isEmpty())
     }
@@ -184,7 +279,9 @@ class PodcastContractsTest {
     @Test fun compactFormats() {
         val day = 86400000L
         assertEquals("Today", shortAge(1000, 2000)); assertEquals("3d", shortAge(0, 3 * day)); assertEquals("2w", shortAge(0, 15 * day)); assertEquals("5mo", shortAge(0, 150 * day)); assertEquals("2y", shortAge(0, 800 * day))
-        assertEquals("1 min", length(20_000)); assertEquals("42 min", length(42 * 60_000)); assertEquals("1 h 05", length(65 * 60_000))
+        assertEquals("0 s", length(0)); assertEquals("<1 s", length(1)); assertEquals("17 s", length(17_000))
+        assertEquals("59 s", length(59_999)); assertEquals("1 min", length(60_000))
+        assertEquals("42 min", length(42 * 60_000)); assertEquals("1 h 05", length(65 * 60_000))
         assertEquals("1:02:03", clock(3_723_000)); assertEquals("0:09", clock(9_400))
         assertEquals("1×", speedLabel(1f)); assertEquals("1.25×", speedLabel(1.25f)); assertEquals("1.3×", speedLabel(1.3000001f))
     }

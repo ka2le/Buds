@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -59,7 +61,8 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
 /** The same source/time/comment relationship as Sir Knote, in the player's existing list. */
 @Composable internal fun PodcastNotes(podcast: Podcast, episode: Episode, position: Long, seek: (Long) -> Unit, viewportHeight: Dp,
     editingId: String?, edit: (String?) -> Unit, rangePreview: ClipWindow? = null, total: Long? = episode.duration,
-    registerCommit: (CommitPodcastComment?) -> Unit = {}, accepted: () -> Unit = {}, centerEditor: suspend (Rect) -> Unit = {}, revealCaret: suspend (Rect) -> Unit = {}) {
+    registerCommit: (CommitPodcastComment?) -> Unit = {}, accepted: (String) -> Unit = {}, revealAccepted: String? = null,
+    revealed: () -> Unit = {}, centerEditor: suspend (Rect) -> Unit = {}, revealCaret: suspend (Rect) -> Unit = {}) {
     val client = PodcastNotesClient.get(LocalContext.current)
     val states by client.state.collectAsState()
     val state = states[podcast.id] ?: PodcastNotesState()
@@ -91,7 +94,7 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
     }
     fun accept() {
         val id = prepare(rangePreview) ?: return
-        if (attempt { client.finish(podcast, id) }) { focusManager.clearFocus(); keyboard?.hide(); accepted(); edit(null) }
+        if (attempt { client.finish(podcast, id) }) { focusManager.clearFocus(); keyboard?.hide(); accepted(id); edit(null) }
     }
     fun deleteComment() {
         if (commits["body"]?.invoke() == false) return
@@ -99,7 +102,7 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
         if (rangePreview != null && !attempt { currentId = client.range(podcast, requireNotNull(currentId), rangePreview) }) return
         commits.filterKeys { it != "body" }.values.toList().forEach { it() }
         val id = currentId ?: return
-        if (attempt { client.deleteComment(podcast, id) }) { focusManager.clearFocus(); keyboard?.hide(); accepted(); edit(null) }
+        if (attempt { client.deleteComment(podcast, id) }) { focusManager.clearFocus(); keyboard?.hide(); edit(null) }
     }
     fun open() {
         val id = if (editingId != null) prepare(rangePreview) ?: return else null
@@ -115,6 +118,9 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
         }
     }
     LaunchedEffect(lifecycle, podcast.id) { lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { client.watch(podcast) } }
+    LaunchedEffect(revealAccepted, editingId) {
+        if (revealAccepted != null && (editingId != null || rows.none { it.id == revealAccepted })) revealed()
+    }
     Column(Modifier.fillMaxWidth()) {
         if (editingId != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).clip(PodSmall)
             .clickable(onClickLabel = uiText("Continue in Sir Knote", "Fortsätt i Sir Knote")) { open() }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -140,6 +146,18 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
             val timestampWidth = with(density) { timestampWidthPx.toDp() + 4.dp }.coerceAtLeast(48.dp)
             val ime = WindowInsets.ime.getBottom(density)
             val viewport = with(density) { viewportHeight.toPx() }
+            // Acceptance restores the cover and changes text wrapping. Reveal the saved
+            // occurrence only once in the final viewport, including the top of a long note.
+            LaunchedEffect(revealAccepted, ime, viewport) {
+                if (revealAccepted == row.id && !editing && ime == 0) {
+                    withFrameNanos { }
+                    rowCoordinates[0]?.takeIf { it.isAttached }?.let {
+                        val origin = it.localToRoot(Offset.Zero)
+                        reveal(Rect(origin, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), minOf(viewport, it.size.height.toFloat()))))
+                    }
+                    revealed()
+                }
+            }
             LaunchedEffect(row.text, focused) {
                 if (!focused && draft.text == synced) { draft = TextFieldValue(row.text, TextRange(row.text.length)); synced = row.text }
             }
@@ -150,14 +168,26 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                 val cursor = measured.getCursorRect(latestDraft.selection.end.coerceIn(0, measured.layoutInput.text.length))
                 reveal(cursor.translate(location.localToRoot(Offset.Zero)).inflate(with(density) { 12.dp.toPx() }))
             }
-            LaunchedEffect(editing, viewport, ime) {
-                if (editing) {
+            if (editing) {
+                var centered by remember { mutableStateOf(false) }
+                val resumed = lifecycle.lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
+                val active = focused && resumed && LocalWindowInfo.current.isWindowFocused
+                // Center only when entering the editor. On return or IME changes,
+                // wait for the viewport to settle and reveal just the caret line.
+                LaunchedEffect(active, viewport, ime) {
+                    if (!active) return@LaunchedEffect
                     delay(100)
-                    rowCoordinates[0]?.takeIf { it.isAttached }?.let { center(Rect(it.localToRoot(Offset.Zero), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))) }
+                    if (!centered) {
+                        rowCoordinates[0]?.takeIf { it.isAttached }?.let {
+                            center(Rect(it.localToRoot(Offset.Zero), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())))
+                            centered = true
+                        }
+                    }
+                    withFrameNanos { }
                     showCaret()
                 }
             }
-            LaunchedEffect(focused, draft.text, draft.selection, viewport, ime) {
+            LaunchedEffect(focused, draft.text, draft.selection) {
                 if (focused) { delay(50); showCaret() }
             }
             val write by rememberUpdatedState({
@@ -170,6 +200,8 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                 if (editing) commits["body"] = callback
                 onDispose { if (commits["body"] === callback) commits.remove("body") }
             }
+            var startError by rememberSaveable(editing) { mutableStateOf<String?>(null) }
+            var endError by rememberSaveable(editing) { mutableStateOf<String?>(null) }
             Row(Modifier.fillMaxWidth().onGloballyPositioned { rowCoordinates[0] = it }.padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
                 Column(Modifier.width(timestampWidth)) {
                     if (editing && window != null) {
@@ -182,8 +214,8 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                             require(total == null || next.endMs <= total) { uiText("End is past the episode.", "Sluttiden är efter avsnittets slut.") }
                             currentId = client.range(podcast, id, next); edit(currentId)
                         }
-                        ClipTimeField(row.id, window.startMs, uiText("Audio start time", "Ljudets starttid"), Modifier.fillMaxWidth(), commits, next = { endFocus.requestFocus() }) { changeTime(it, true) }
-                        ClipTimeField(row.id, window.endMs, uiText("Audio end time", "Ljudets sluttid"), Modifier.fillMaxWidth(), commits, requester = endFocus) { changeTime(it, false) }
+                        ClipTimeField(row.id, window.startMs, uiText("Audio start time", "Ljudets starttid"), Modifier.fillMaxWidth(), commits, { startError = it }, next = { endFocus.requestFocus() }) { changeTime(it, true) }
+                        ClipTimeField(row.id, window.endMs, uiText("Audio end time", "Ljudets sluttid"), Modifier.fillMaxWidth(), commits, { endError = it }, requester = endFocus) { changeTime(it, false) }
                     } else {
                         Text(window?.let { if (it.hasAudio) "${clock(it.startMs)}\n${clock(it.endMs)}" else clock(it.startMs) } ?: clock(row.position.positionMs), Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .clickable(onClickLabel = uiText("Go to comment timestamp", "Gå till kommentarens tidsstämpel")) { seek(window?.startMs ?: row.position.positionMs) }.padding(top = 8.dp),
@@ -205,37 +237,54 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
                     Tool(Mark.Delete, uiText("Delete comment", "Ta bort kommentar"), tint = Muted, glyph = 18.dp) { deleteComment() }
                 }
             }
+            (startError ?: endError)?.let { validation ->
+                val requester = remember { BringIntoViewRequester() }
+                Text(validation, Modifier.fillMaxWidth().bringIntoViewRequester(requester)
+                    .semantics { liveRegion = LiveRegionMode.Polite }, color = Danger, fontSize = 14.sp, lineHeight = 19.sp)
+                LaunchedEffect(validation) { requester.bringIntoView() }
+            }
             state.clips[row.id]?.takeIf { it.isNotBlank() }?.let { clip -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(clip, Modifier.weight(1f), color = if (clip.isClipFailure()) Danger else Muted, fontSize = 12.sp)
                 if (clip.isClipFailure()) TextButton({ client.retryClip(podcast, row.id) }) { Text(uiText("Retry clip", "Försök igen med klippet")) }
             } }
         } }
-        (error ?: state.error)?.let { failure -> Row(verticalAlignment = Alignment.CenterVertically) {
+        error?.let { failure -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(failure, Modifier.weight(1f), color = Danger, fontSize = 14.sp)
             TextButton({ retry?.invoke() ?: client.refresh(podcast) }) { Text(uiText("Retry", "Försök igen")) }
         } }
+        if (error == null && state.error != null && (rows.isNotEmpty() || state.pending)) {
+            var details by rememberSaveable(episode.id) { mutableStateOf(false) }
+            Text(uiText("Notes saved on this phone.", "Anteckningar sparade på telefonen.") + " " + state.connectionMessage,
+                Modifier.fillMaxWidth().padding(top = 6.dp), color = Muted, fontSize = 14.sp, lineHeight = 19.sp)
+            Row {
+                TextButton({ client.refresh(podcast) }) { Text(uiText("Retry", "Försök igen")) }
+                TextButton({ details = !details }) {
+                    Text(if (details) uiText("Hide details", "Dölj detaljer") else uiText("Details", "Detaljer"), color = Muted)
+                }
+            }
+            if (details) Text(state.error, color = Muted, fontSize = 13.sp)
+        }
         // Extra scroll extent makes room below the editor so its row can sit at viewport center.
         if (editingId != null) Spacer(Modifier.height(viewportHeight * .55f))
     }
 }
 
 /** A time is still the time while editing; incomplete input stays beside its boundary. */
-@Composable private fun ClipTimeField(id: String, milliseconds: Long, label: String, modifier: Modifier, commits: MutableMap<String, () -> Boolean>, requester: FocusRequester? = null, next: (() -> Unit)? = null, change: (Long) -> Unit) {
+@Composable private fun ClipTimeField(id: String, milliseconds: Long, label: String, modifier: Modifier, commits: MutableMap<String, () -> Boolean>, report: (String?) -> Unit, requester: FocusRequester? = null, next: (() -> Unit)? = null, change: (Long) -> Unit) {
     var draft by rememberSaveable(id) { mutableStateOf(clock(milliseconds)) }
     var focused by remember { mutableStateOf(false) }
     var synchronizedMs by rememberSaveable(id) { mutableLongStateOf(milliseconds) }
-    var error by rememberSaveable(id) { mutableStateOf<String?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(milliseconds) { if (milliseconds != synchronizedMs) { draft = clock(milliseconds); synchronizedMs = milliseconds; error = null } }
+    LaunchedEffect(milliseconds) { if (milliseconds != synchronizedMs) { draft = clock(milliseconds); synchronizedMs = milliseconds; report(null) } }
     fun commit(): Boolean {
-        if (draft == clock(milliseconds)) { error = null; return true }
+        if (draft == clock(milliseconds)) { report(null); return true }
         return try {
             val parsed = requireNotNull(parsePodcastClipTime(draft)) { uiText("Use m:ss or h:mm:ss.", "Använd m:ss eller h:mm:ss.") }
             change(parsed)
             draft = clock(parsed)
-            error = null
+            report(null)
             true
-        } catch (e: Exception) { error = e.localizedMessage ?: uiText("Check this time.", "Kontrollera tiden."); false }
+        } catch (e: Exception) { report(e.localizedMessage ?: uiText("Check this time.", "Kontrollera tiden.")); false }
     }
     val latestCommit by rememberUpdatedState({ commit() })
     DisposableEffect(id, label) {
@@ -244,7 +293,7 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
         onDispose { if (commits[label] === callback) commits.remove(label) }
     }
     Column(modifier) {
-        BasicTextField(draft, { draft = it; error = null },
+        BasicTextField(draft, { draft = it; report(null) },
             Modifier.fillMaxWidth().heightIn(min = 40.dp).then(if (requester != null) Modifier.focusRequester(requester) else Modifier).onFocusChanged {
                 val leaving = focused && !it.isFocused
                 focused = it.isFocused
@@ -253,9 +302,8 @@ internal typealias CommitPodcastComment = (ClipWindow?) -> String?
             singleLine = true, cursorBrush = SolidColor(Orange),
             textStyle = MaterialTheme.typography.bodyMedium.merge(Figures).copy(color = TimeBlue, fontSize = 14.sp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = if (next != null) ImeAction.Next else ImeAction.Done),
-            keyboardActions = KeyboardActions(onNext = { commit(); if (error == null) next?.invoke() },
-                onDone = { commit(); if (error == null) focus.clearFocus() }))
-        error?.let { Text(it, color = Danger, fontSize = 12.sp, lineHeight = 16.sp) }
+            keyboardActions = KeyboardActions(onNext = { if (commit()) next?.invoke() },
+                onDone = { if (commit()) focus.clearFocus() }))
     }
 }
 

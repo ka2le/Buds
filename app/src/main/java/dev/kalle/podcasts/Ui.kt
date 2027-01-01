@@ -11,7 +11,9 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,15 +33,18 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -48,6 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -58,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -67,11 +74,13 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -116,6 +125,7 @@ data class PlayerSnapshot(val id: String? = null, val playing: Boolean = false, 
 
 /** Everything an episode row or the player can do to an episode. */
 class EpisodeActions(
+    val openBlund: (Episode) -> Unit,
     val toggle: (Episode) -> Unit,
     val download: (Episode) -> Unit,
     val cancelDownload: (Episode) -> Unit,
@@ -149,14 +159,27 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     var focusEpisode by rememberSaveable { mutableStateOf<String?>(null) }
     val holder = rememberSaveableStateHolder()
     val observedPlayer = observePlayer(controller)
-    val player = observedPlayer
+    val unreadable by repo.unreadableDownload.collectAsState()
+    val player = if (unreadable != null && unreadable == observedPlayer.id && observedPlayer.error != null && !observedPlayer.remote)
+        observedPlayer.copy(error = uiText("Buds couldn’t read this download. Retry uses the saved copy.",
+            "Buds kunde inte läsa hämtningen. Vid nytt försök används den sparade kopian."))
+    else observedPlayer
     val snackbar = remember { SnackbarHostState() }
+    // Cancel only our previous success, even if it is still queued behind an Undo.
+    var addition by remember { mutableStateOf<Job?>(null) }
+    fun announceAddition(message: String) {
+        addition?.cancel()
+        addition = scope.launch { snackbar.showSnackbar(message) }
+    }
     val bulkUndo by repo.bulkUndo.collectAsState()
     LaunchedEffect(bulkUndo) {
         val batch = bulkUndo ?: return@LaunchedEffect
         snackbar.currentSnackbarData?.dismiss()
         val message = if (batch.played) uiText("Marked played", "Markerat som spelat") else uiText("Marked unplayed", "Markerat som ospelat")
-        if (snackbar.showSnackbar("$message · ${batch.before.size}", uiText("Undo", "Ångra"), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed)
+        val source = batch.before.keys.firstOrNull()?.let { library.episode(it) }?.let {
+            if (batch.before.size == 1) it.title else library.podcast(it.podcastId)?.title
+        }
+        if (snackbar.showSnackbar(playedNotice("$message · ${batch.before.size}", source), uiText("Undo", "Ångra"), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed)
             repo.restoreBulk(batch)
         repo.bulkUndo.compareAndSet(batch, null)
     }
@@ -172,9 +195,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
         fullPlayer = true
         withContext(Dispatchers.IO) { repo.setPlayed(target.id, false, request.position.positionMs); repo.select(target.id) }
         if (controller != null) {
-            controller.pause()
-            controller.setMediaItem(repo.mediaItem(target), request.position.positionMs)
-            controller.setPlaybackSpeed(repo.library.value.effective(target.podcastId).speed)
+            repo.playback?.openNote(target.id, request.position.positionMs) ?: return@LaunchedEffect
             withContext(Dispatchers.IO) { repo.savePosition(target.id, request.position.positionMs, target.duration) }
             noteHandled()
         }
@@ -187,20 +208,9 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     fun play(episode: Episode) {
         if (controller == null) {
             pendingPlay = episode.id
-            scope.launch(Dispatchers.IO) { repo.prepareToListen(episode.id); repo.select(episode.id) }
             return
         }
-        scope.launch {
-            // Playing a played episode means listening again: unplayed, from the start.
-            val again = repo.library.value.episode(episode.id)?.played == true
-            withContext(Dispatchers.IO) { repo.prepareToListen(episode.id); repo.select(episode.id) }
-            val fresh = repo.library.value.episode(episode.id) ?: episode
-            if (controller.currentMediaItem?.mediaId != fresh.id || controller.mediaItemCount == 0) controller.setMediaItem(repo.mediaItem(fresh), if (fresh.duration != null && fresh.position >= fresh.duration) 0 else fresh.position)
-            else if (again) controller.seekTo(0)
-            if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0)
-            controller.setPlaybackSpeed(repo.library.value.effective(fresh.podcastId).speed)
-            controller.prepare(); controller.play()
-        }
+        repo.playback?.play(episode.id)
     }
     LaunchedEffect(controller, pendingPlay) {
         if (controller != null) pendingPlay?.let { id ->
@@ -208,8 +218,18 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
             repo.library.value.episode(id)?.let { play(it) }
         }
     }
+    val context = LocalContext.current
+    var blundEpisode by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(controller, blundEpisode) {
+        val id = blundEpisode ?: return@LaunchedEffect
+        if (controller != null) {
+            blundEpisode = null
+            context.openBlund { repo.playback?.play(id) }
+        }
+    }
     val actions = remember(controller, player.id, player.playing) {
         EpisodeActions(
+            openBlund = { blundEpisode = it.id },
             toggle = { episode -> if (player.id == episode.id && player.playing) controller?.pause() else play(episode) },
             download = { episode -> repo.scope.launch { repo.downloadToListen(episode.id) } },
             cancelDownload = { episode -> repo.cancelDownload(episode.id) },
@@ -224,7 +244,8 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                     withContext(Dispatchers.IO) { repo.markPlayedLater(episode.id) }
                     snackbar.currentSnackbarData?.dismiss()
                     var undone = false
-                    try { undone = snackbar.showSnackbar(if (removes) uiText("Marked played · download removed", "Markerat som spelat · hämtning borttagen") else uiText("Marked played", "Markerat som spelat"), uiText("Undo", "Ångra"), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed }
+                    val message = if (removes) uiText("Marked played · download removed", "Markerat som spelat · hämtning borttagen") else uiText("Marked played", "Markerat som spelat")
+                    try { undone = snackbar.showSnackbar(playedNotice(message, episode.title), uiText("Undo", "Ångra"), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed }
                     finally { if (generations[episode.id] == generation) repo.scope.launch { repo.settlePlayed(episode.id, undone, episode.position) } }
                 }
             },
@@ -236,13 +257,25 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     var returnPoint by remember(selected?.id, selected?.played) { mutableStateOf<Long?>(null) }
     // A real episode, not the silent headphone-ready clip or a One Breath warning.
     val audioStatus = AudioStatus(rememberHeadphonesConnected(), player.playing && !player.remote && library.episode(player.id) != null)
+    var miniHeight by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(modifier = Modifier.imePadding(), containerColor = Background, contentWindowInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, shape = PodMedium, containerColor = Raised, contentColor = Ink, actionColor = Orange) } },
-        bottomBar = { Box(Modifier.then(if (settings != null) Modifier.clearAndSetSemantics {} else Modifier)) { if (!fullPlayer) selected?.let { episode -> MiniPlayer(episode, library.podcast(episode.podcastId), player, { fullPlayer = true }, { actions.toggle(episode) }, listeningNotice, openPodcast = library.podcast(episode.podcastId)?.let { p -> { actions.openPodcast(p.id, episode.id) } }) } } }
+        bottomBar = {
+            if (!fullPlayer) selected?.let { episode ->
+                Box(Modifier.onSizeChanged { miniHeight = it.height }.then(if (settings != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    MiniPlayer(episode, library.podcast(episode.podcastId), player, { fullPlayer = true }, { actions.toggle(episode) }, listeningNotice,
+                        openPodcast = library.podcast(episode.podcastId)?.let { p -> { actions.openPodcast(p.id, episode.id) } },
+                        sleepTimer = sleepTimer)
+                }
+            }
+        }
     ) { padding ->
       CompositionLocalProvider(LocalAudioStatus provides audioStatus) {
       Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+        // Expanding the player must not enlarge the list behind it. At the end of a
+        // list even one larger measure pass scrolls the last rows back up the viewport.
+        val browsingPadding = if (fullPlayer && miniHeight > 0) PaddingValues(bottom = with(LocalDensity.current) { miniHeight.toDp() }) else padding
+        Box(Modifier.fillMaxSize().padding(browsingPadding).consumeWindowInsets(browsingPadding)) {
             var dismissedReadError by remember { mutableStateOf(false) }
             storageError?.let { error ->
                 val retry = { dismissedReadError = false; repo.scope.launch { repo.retryStorageRead() }; Unit }
@@ -258,7 +291,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
             Box(Modifier.fillMaxSize().then(if (fullPlayer || settings != null) Modifier.clearAndSetSemantics {} else Modifier)) {
               holder.SaveableStateProvider(route) {
                 when {
-                    route == "home" -> HomeScreen(library, downloads, refreshing, player, repo, actions, { route = "feed:$it" }, { settings = "general" }, { message -> scope.launch { snackbar.showSnackbar(message) } }, active = settings == null && !fullPlayer)
+                    route == "home" -> HomeScreen(library, downloads, refreshing, player, repo, actions, { route = "feed:$it" }, { settings = "general" }, ::announceAddition, active = settings == null && !fullPlayer)
                     else -> library.podcast(route.substringAfter(':'))?.let { podcast -> FeedScreen(library, podcast, downloads, refreshing, player, repo, actions, { route = "home" }, { settings = podcast.id }, focusEpisode, active = settings == null && !fullPlayer) { focusEpisode = null } } ?: LaunchedEffect(Unit) { route = "home" }
                 }
               }
@@ -267,6 +300,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
         // Full screen, over the bars' areas too: it handles the status and navigation bars itself.
         Box(Modifier.fillMaxSize().then(if (settings != null) Modifier.clearAndSetSemantics {} else Modifier)) {
         if (fullPlayer) selected?.let { episode ->
+            key(episode.id) {
                 FullPlayer(
                     episode = episode,
                     podcast = library.podcast(episode.podcastId),
@@ -280,22 +314,30 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                     sleepTimer = sleepTimer,
                     changeSleepTimer = { repo.changeSleepTimer?.invoke(it) },
                     timerAvailable = controller != null && player.id == episode.id,
+                    sleepFinish = if (controller != null && player.id == episode.id && !player.playing)
+                        library.sleepFinish() else null,
+                    finishSleepStop = { repo.finishSleepStop?.invoke(it) },
                     actions = actions,
+                    deleteDownload = {
+                        if (pendingPlay == episode.id) pendingPlay = null
+                        if (blundEpisode == episode.id) blundEpisode = null
+                        repo.scope.launch {
+                            repo.deleteFromPlayer(episode.id)
+                            withContext(Dispatchers.Main) {
+                                if (fullPlayer && repo.library.value.selectedEpisode == null)
+                                    actions.openPodcast(episode.podcastId, null)
+                            }
+                        }
+                    },
                     collapse = { fullPlayer = false },
                     changeSpeed = { speed -> scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = speed) } } },
                     resetSpeed = { scope.launch(Dispatchers.IO) { repo.setOverrides(episode.podcastId) { it.copy(speed = null) } } },
                     openSettings = { settings = episode.podcastId },
                     retry = { play(episode) },
-                    seekTo = { position ->
-                        controller?.let { active ->
-                            // Idle restored media has no seekable timeline. Reposition it
-                            // without preparing or starting audio; ready audio seeks normally.
-                            if (active.currentMediaItem?.mediaId != episode.id || active.playbackState == Player.STATE_IDLE) {
-                                active.setMediaItem(repo.mediaItem(repo.library.value.episode(episode.id) ?: episode), position)
-                            } else active.seekTo(position)
-                        }
-                    }
+                    seekTo = { position -> if (controller != null) repo.playback?.seekEpisode(episode.id, position) },
+                    skipBy = { delta -> if (controller != null) repo.playback?.skipEpisode(episode.id, delta) else null }
                 )
+            }
             }
         }
         // After the mounted feed/home handlers, but before settings' own handlers: Back preserves
@@ -315,7 +357,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
             // remaining navigation inset (also needed when settings opens over the full player).
             Surface(Modifier.fillMaxSize().padding(start = 28.dp, bottom = padding.calculateBottomPadding())
                 .consumeWindowInsets(padding).navigationBarsPadding().shadow(16.dp), color = Background) {
-                if (playbackGroups) holder.SaveableStateProvider("playback-groups:$target") { PlaybackGroupsScreen(library, repo, { playbackGroups = false }, close) }
+                if (playbackGroups) holder.SaveableStateProvider("playback-groups:$target") { PlaybackGroupsScreen(library, repo, { playbackGroups = false }, close, target.takeUnless { it == "general" }) }
                 else holder.SaveableStateProvider("settings:$target") { SettingsScreen(library, target.takeUnless { it == "general" }, repo, close, { playbackGroups = true }, { podcast ->
                     val index = library.podcasts.indexOf(podcast); val episodes = library.episodes.filter { it.podcastId == podcast.id }
                     close(); fullPlayer = false; route = "home"
@@ -330,6 +372,12 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
       }
       }
     }
+}
+
+private fun playedNotice(message: String, source: String?): String {
+    val title = source?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() } ?: return message
+    val shortTitle = if (title.length > 40) title.take(39).trimEnd() + "…" else title
+    return "$shortTitle · $message"
 }
 
 /** The near-black bar at the top of every screen, running up under the status bar. */
@@ -349,6 +397,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
 @Composable private fun HomeScreen(library: Library, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, actions: EpisodeActions, openFeed: (String) -> Unit, openSettings: () -> Unit, message: (String) -> Unit, active: Boolean) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
+    val titleCutoffs = remember { mutableStateMapOf<String, TitleCutoff>() }
     var adding by rememberSaveable { mutableStateOf(false) }
     var url by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -362,6 +411,8 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     var target by remember { mutableIntStateOf(-1) }
     val haptic = LocalHapticFeedback.current
     val playingPodcast = if (player.playing) library.episode(player.id)?.podcastId else null
+    val downloaded = remember(library.episodes) { library.downloaded() }
+    val sharedTitles = remember(downloaded) { downloaded.titlesSharedAcrossShows() }
     fun add() {
         if (busy) return
         busy = true; error = null
@@ -371,10 +422,14 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                 val existing = library.podcasts.find { it.url == normalized }
                 val id = withContext(Dispatchers.IO) { repo.subscribe(url) }
                 url = ""
-                if (existing != null) { focus.clearFocus(); openFeed(id) }
+                if (existing != null) {
+                    focus.clearFocus()
+                    message(uiText("Already added", "Redan tillagd"))
+                    openFeed(id)
+                }
                 else {
-                    state.animateScrollToItem((repo.library.value.podcasts.lastIndex / 3).coerceAtLeast(0))
                     message((if (AppLanguage.swedish) "Lade till ${repo.library.value.podcast(id)?.title.orEmpty()}" else "Added ${repo.library.value.podcast(id)?.title.orEmpty()}"))
+                    state.animateScrollToItem((repo.library.value.podcasts.lastIndex / 3).coerceAtLeast(0))
                 }
             } catch (e: Exception) { error = e.message ?: uiText("Could not add this feed.", "Det gick inte att lägga till flödet.") }
             finally { busy = false }
@@ -391,10 +446,27 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
             Tool(Mark.Settings, uiText("General settings", "Allmänna inställningar"), onClick = openSettings)
         }
         if (adding) {
-            LaunchedEffect(Unit) { requester.requestFocus() }
+            // Home is remounted after a show visit. Only a keyboard actually hidden
+            // while editing this empty field should suppress the return autofocus.
+            var dismissed by rememberSaveable { mutableStateOf(false) }
+            var focused by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { if (!dismissed || url.isNotEmpty()) requester.requestFocus() }
+            val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
+            if (focused && active && resumed && LocalWindowInfo.current.isWindowFocused && !busy && url.isEmpty()) {
+                val ime = WindowInsets.ime
+                val density = LocalDensity.current
+                LaunchedEffect(ime, density) {
+                    var wasVisible = false
+                    snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
+                        if (visible || wasVisible) dismissed = !visible
+                        wasVisible = visible
+                    }
+                }
+            }
             Column(Modifier.fillMaxWidth().background(Chrome).padding(start = 14.dp, end = 6.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(url, { url = it; error = null }, placeholder = { Text(uiText("RSS feed URL", "RSS-flödets adress"), color = Muted) }, singleLine = true, shape = PodMedium, modifier = Modifier.weight(1f).focusRequester(requester),
+                    OutlinedTextField(url, { url = it; error = null; dismissed = false }, placeholder = { Text(uiText("RSS feed URL", "RSS-flödets adress"), color = Muted) }, singleLine = true, shape = PodMedium,
+                        modifier = Modifier.weight(1f).focusRequester(requester).onFocusChanged { focused = it.isFocused },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { add() }), isError = error != null, readOnly = busy,
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Orange, unfocusedBorderColor = Hairline, cursorColor = Orange, focusedContainerColor = Background, unfocusedContainerColor = Background))
                     TextButton({ add() }, enabled = !busy && url.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp), shape = PodSmall) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Orange, strokeWidth = 2.dp) else Text(uiText("Add", "Lägg till"), color = if (url.isNotBlank()) Orange else Muted, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
@@ -427,13 +499,14 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                         }
                     }
                     items(library.podcasts.chunked(3), key = { row -> row.joinToString { it.id } }) { row ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Covers, the Downloaded label, row art and the mini player's cover share one 16dp edge.
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { podcast ->
                                 val index = library.podcasts.indexOf(podcast)
                                 val unplayed = library.episodes.count { it.podcastId == podcast.id && !it.played }
                                 DisposableEffect(podcast.id) { onDispose { bounds.remove(podcast.id) } }
                                 CoverTile(podcast, unplayed, playing = podcast.id == playingPodcast, retry = { repo.scope.launch { repo.refresh(podcast.id) } },
-                                    modifier = Modifier.weight(1f).padding(bottom = 10.dp).aspectRatio(1f).onGloballyPositioned { bounds[podcast.id] = it.boundsInRoot() }
+                                    modifier = Modifier.weight(1f).padding(bottom = 8.dp).aspectRatio(1f).onGloballyPositioned { bounds[podcast.id] = it.boundsInRoot() }
                                         .alpha(if (dragging == podcast.id) .25f else 1f)
                                         .then(if (target == index && dragging != null) Modifier.border(2.dp, Orange, CoverShape) else Modifier)
                                         .clip(CoverShape)
@@ -446,7 +519,6 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                    val downloaded = library.downloaded()
                     if (downloaded.isNotEmpty()) {
                         item("downloaded") {
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -459,7 +531,12 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                                 Glyph(Mark.Collapse, Muted, Modifier.rotate(if (library.downloadsExpanded) 0f else -90f))
                             }
                         }
-                        if (library.downloadsExpanded) items(downloaded, key = { "download:${it.id}" }) { episode -> SwipeRow(episode, actions) { EpisodeRow(episode, library.podcast(episode.podcastId), downloads[episode.id], player, actions) } }
+                        if (library.downloadsExpanded) itemsIndexed(downloaded, key = { _, e -> "download:${e.id}" }) { index, episode ->
+                            SwipeRow(episode, actions) { EpisodeRow(episode, library.podcast(episode.podcastId), downloads[episode.id], player, actions,
+                                includeShowInActions = episode.title in sharedTitles,
+                                part = downloaded.neighboringPart(index), titleCutoffs = titleCutoffs,
+                                list = state, rowKey = "download:${episode.id}", hasPlayer = library.selectedEpisode != null) }
+                        }
                     }
                 }
             }
@@ -474,16 +551,16 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
 
 /**
  * A podcast cover. The unplayed count sits in a notch cut from the cover's square top corner;
- * while one of its episodes plays, the icon's sound waves sit in the opposite square corner.
+ * while one of its episodes plays, the icon's talking bean sits in the opposite square corner.
  */
 @Composable private fun CoverTile(podcast: Podcast, unplayed: Int, playing: Boolean, retry: () -> Unit, modifier: Modifier) {
     Box(modifier) {
         Artwork(podcast.artwork, podcast.title, Modifier.fillMaxSize(), CoverShape)
-        if (unplayed > 0) Box(Modifier.align(Alignment.TopEnd).background(Background, tabShape(10.dp, topEnd = true)).padding(start = 7.dp, end = 3.dp, top = 1.dp, bottom = 4.dp)) {
+        if (unplayed > 0) Box(Modifier.align(Alignment.TopEnd).background(Background, CountNotch).padding(start = NotchEar + 7.dp, end = 3.dp, bottom = NotchEar + 4.dp)) {
             Text(if (unplayed > 99) "99+" else "$unplayed", color = TimeBlue, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, style = Figures)
         }
-        if (playing || podcast.error != null) Row(Modifier.align(Alignment.BottomStart).background(Background, tabShape(10.dp, topEnd = false)).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (playing) SoundWaves(true, Modifier.padding(start = 3.dp, end = 4.dp).size(15.dp))
+        if (playing || podcast.error != null) Row(Modifier.align(Alignment.BottomStart).background(Background, StatusNotch).padding(top = NotchEar, end = NotchEar), verticalAlignment = Alignment.CenterVertically) {
+            if (playing) SoundWaves(true, Modifier.padding(start = 2.dp, end = 5.dp, top = 5.dp, bottom = 1.dp).size(17.dp))
             // The failure notch is its own Retry; the cover itself still opens the feed with the full error.
             if (podcast.error != null) Box(Modifier.size(32.dp).clip(PodSmall).clickable(onClickLabel = uiText("Retry refresh", "Försök uppdatera igen"), role = androidx.compose.ui.semantics.Role.Button, onClick = retry), contentAlignment = Alignment.Center) { Glyph(Mark.Warning, Danger, Modifier.size(16.dp)) }
         }
@@ -494,18 +571,24 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
 
 @Composable private fun FeedScreen(library: Library, podcast: Podcast, downloads: Map<String, DownloadProgress>, refreshing: Set<String>, player: PlayerSnapshot, repo: PodcastRepository, actions: EpisodeActions, back: () -> Unit, settings: () -> Unit, focus: String?, active: Boolean, focused: () -> Unit) {
     val listState = rememberLazyListState()
+    val titleCutoffs = remember { mutableStateMapOf<String, TitleCutoff>() }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val episodes = library.visibleEpisodes(podcast)
     var selection by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Keep selection through settings, reordering and refresh; IDs are always scoped to this podcast.
     val selectionSet = selection.toSet()
     val selected = library.episodes.filter { it.podcastId == podcast.id && it.id in selectionSet }
     val selectedIds = selected.map { it.id }.toSet()
+    // An individually marked row stays inspectable for as long as it is a bulk target.
+    val episodes = library.visibleEpisodes(podcast, selectedIds, player.id.takeIf { player.error != null })
     val selecting = selected.isNotEmpty()
     var selectionMenu by remember { mutableStateOf(false) }
     var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    fun toggleSelection(id: String) { selection = if (id in selectedIds) selection - id else selection + id }
+    fun toggleSelection(id: String) {
+        // Entering or leaving selection re-wraps rows without art; keep the touched one under the finger.
+        if ((selectedIds - id).isEmpty()) listState.holdRow(id)
+        selection = if (id in selectedIds) selection - id else selection + id
+    }
     fun execute(action: String, ids: Set<String>) {
         val confirmed = pendingAction == action
         repo.scope.launch {
@@ -529,7 +612,7 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     }
     BackHandler(selecting && active) { selection = emptyList(); selectionMenu = false }
     val density = LocalDensity.current
-    val heroGone by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 96.dp.toPx() } } }
+    val heroGone by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { 60.dp.toPx() } } }
     val titleAlpha by animateFloatAsState(if (heroGone) 1f else 0f, label = "title")
     val allSelected = episodes.isNotEmpty() && episodes.all { it.id in selectedIds }
     LaunchedEffect(focus) {
@@ -542,7 +625,8 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
             Tool(if (selecting) Mark.Close else Mark.Back, if (selecting) uiText("Clear selection", "Rensa markering") else uiText("Back", "Tillbaka")) { if (selecting) selection = emptyList() else back() }
             Buds()
             // The title joins the bar once the cover has scrolled away.
-            Text(if (selecting) (if (AppLanguage.swedish) "${selected.size} ${if (selected.size == 1) "markerat" else "markerade"}" else "${selected.size} selected") else podcast.title, Modifier.weight(1f).padding(horizontal = 4.dp).graphicsLayer { alpha = if (selecting) 1f else titleAlpha }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            if (selecting) SelectionCount(selected.size, Modifier.weight(1f).padding(horizontal = 4.dp))
+            else Text(podcast.title, Modifier.weight(1f).padding(horizontal = 4.dp).graphicsLayer { alpha = titleAlpha }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             if (episodes.isNotEmpty()) {
                 val label = if (allSelected) uiText("Deselect all episodes", "Avmarkera alla avsnitt") else uiText("Select all episodes", "Markera alla avsnitt")
                 @Suppress("DEPRECATION")
@@ -569,14 +653,29 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
           Refreshing(podcast.id in refreshing, { repo.scope.launch { repo.refresh(podcast.id) } }, Modifier.weight(1f).fillMaxHeight()) {
             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
                 item("hero") { FeedHero(podcast, expanded) { expanded = !expanded } }
-                podcast.error?.let { error -> item("error") { Row(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Glyph(Mark.Warning, Danger, Modifier.size(18.dp)); Text(storedErrorText(error), Modifier.weight(1f).padding(start = 8.dp), color = Danger, fontSize = 14.sp); TextButton({ repo.scope.launch { repo.refresh(podcast.id) } }) { Text(uiText("Retry", "Försök igen"), color = Orange) } } } }
+                podcast.error?.let { error -> item("error") {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(Mark.Warning, Danger, Modifier.size(18.dp))
+                        LibraryError(
+                            libraryFailure(error, uiText("Couldn’t refresh this podcast", "Det gick inte att uppdatera podden")),
+                            Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp,
+                        ) { repo.scope.launch { repo.refresh(podcast.id) } }
+                    }
+                } }
                 if (episodes.isEmpty()) item("empty") { Text(if (podcast.hidePlayed && library.episodes.any { it.podcastId == podcast.id }) uiText("No unplayed episodes. The eye shows played ones.", "Inga ospelade avsnitt. Tryck på ögat för att visa spelade avsnitt.") else uiText("No audio episodes in this feed yet.", "Det finns inga ljudavsnitt i flödet ännu."), Modifier.padding(20.dp), color = Muted, fontSize = 15.sp) }
-                items(episodes, key = { it.id }) { episode ->
+                itemsIndexed(episodes, key = { _, e -> e.id }) { index, episode ->
                     val row: @Composable () -> Unit = {
                         EpisodeRow(episode, podcast, downloads[episode.id], player, actions,
+                            part = episodes.neighboringPart(index), titleCutoffs = titleCutoffs,
                             selecting = selecting, selected = episode.id in selectedIds,
+                            list = listState, hasPlayer = library.selectedEpisode != null,
                             toggleSelection = { toggleSelection(episode.id) },
-                            selectRange = { above -> selection = (selectedIds + episodeRange(episodes, episode.id, above)).toList() })
+                            selectRange = { above ->
+                                if (!selecting) listState.holdRow(episode.id)
+                                selection = (selectedIds + episodeRange(episodes, episode.id, above)).toList()
+                            },
+                            // The show's cover already hangs at the top; only art of an episode's own earns a place here.
+                            sharedArt = episode.artwork.isNullOrBlank() || episode.artwork == podcast.artwork)
                     }
                     SwipeRow(episode, actions, enabled = !selecting, content = row)
                 }
@@ -596,18 +695,38 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     }
 }
 
-/** The cover hangs from the bar; title beside it, description below (tap to read it all). */
+@Composable private fun SelectionCount(count: Int, modifier: Modifier) {
+    val label = if (AppLanguage.swedish) "$count ${if (count == 1) "markerat" else "markerade"}" else "$count selected"
+    val style = LocalTextStyle.current.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription = label }) {
+        val fits = measurer.measure(label, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth
+        Text(if (fits) label else count.toString(), style = style, maxLines = 1)
+    }
+}
+
+/** How far the top bar's black runs down behind a cover hanging from it, in a feed and in the full player. */
+internal val HangBand = 24.dp
+
+/** The cover hangs from the bar; title and the start of the description beside it. Tap to read it all, full width below. */
 @Composable private fun FeedHero(podcast: Podcast, expanded: Boolean, toggle: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        Box(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(40.dp).background(Chrome))
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
+    val described = podcast.description.isNotBlank()
+    val label = if (expanded) uiText("Show less", "Visa mindre") else uiText("Show full description", "Visa hela beskrivningen")
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Box(Modifier.fillMaxWidth().height(HangBand).background(Chrome))
+        Column {
+            Row(Modifier.padding(horizontal = 16.dp)) {
                 Artwork(podcast.artwork, podcast.title, Modifier.size(116.dp).shadow(14.dp, CoverShape), CoverShape)
-                Text(podcast.title, Modifier.weight(1f).padding(start = 14.dp, bottom = 2.dp), fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                // Starts below the band, so no line of text straddles its edge.
+                Column(Modifier.weight(1f).padding(start = 14.dp, top = HangBand + 2.dp).heightIn(min = 90.dp), verticalArrangement = Arrangement.Bottom) {
+                    Text(podcast.title, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (described && !expanded) Text(podcast.description, Modifier.fillMaxWidth().clickable(onClickLabel = label, onClick = toggle).padding(vertical = 4.dp),
+                        color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+                }
             }
+            if (described && expanded) Text(podcast.description, Modifier.fillMaxWidth().clickable(onClickLabel = label, onClick = toggle).padding(horizontal = 16.dp, vertical = 10.dp),
+                color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
         }
-        if (podcast.description.isNotBlank()) Text(podcast.description, Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) uiText("Show less", "Visa mindre") else uiText("Show full description", "Visa hela beskrivningen"), onClick = toggle).padding(horizontal = 16.dp, vertical = 12.dp),
-            color = Muted, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 20.sp)
     }
 }
 
@@ -641,40 +760,129 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
     }
 }
 
+/** Discard an offset deep inside the disappearing notes in the same measure pass. */
+private fun LazyListState.anchorCollapsedRow(key: String, headingHeight: Int) {
+    val row = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+    if (row.offset + headingHeight < layoutInfo.viewportStartOffset) requestScrollToItem(row.index)
+}
+
+/** Keep a row where it is while the rows above it change height in the same pass. */
+private fun LazyListState.holdRow(key: String) {
+    val row = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+    requestScrollToItem(row.index, -row.offset)
+}
+
+/** A one-shot request from a tap. Never replay it on a return, resize or later scroll. */
+private class Expansion(val offset: Int) {
+    var titleTop = 0
+    var actionHeight = 0
+    var firstLine = 0
+}
+
+internal fun expansionScroll(top: Int, titleInset: Int, detailBottom: Int, viewport: Int): Int {
+    // Keep the controls too if they fit. In an unusually tall row, prioritize the title.
+    val start = if (detailBottom <= viewport) top else top + titleInset
+    return (top + detailBottom - viewport).coerceAtLeast(0).coerceAtMost(start)
+}
+
+/** Measure the two fixed sides first. Only move a long expanded title below them
+ * when it would split words or extend past the controls in the remaining width. */
+@Composable private fun EpisodeHeading(expanded: Boolean, modifier: Modifier, reveal: Expansion?, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier.fillMaxWidth()) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val art = children[0].measure(loose)
+        val controls = children[2].measure(loose.copy(maxWidth = (loose.maxWidth - art.width).coerceAtLeast(0)))
+        // A row whose art is the show's own has none here, and its text starts at the edge.
+        val lead = if (art.width == 0) 0 else art.width + 12.dp.roundToPx()
+        val sideWidth = (loose.maxWidth - lead - controls.width - 6.dp.roundToPx()).coerceAtLeast(0)
+        val top = maxOf(art.height, controls.height)
+        val title = children[1]
+        val below = expanded && (title.minIntrinsicWidth(top) > sideWidth || title.minIntrinsicHeight(sideWidth) > top)
+        val width = if (below) loose.maxWidth - 10.dp.roundToPx() else sideWidth
+        val text = title.measure(loose.copy(maxWidth = width.coerceAtLeast(0)))
+        val y = if (below) top + 8.dp.roundToPx() else 0
+        reveal?.titleTop = y
+        layout(loose.maxWidth, maxOf(top, y + text.height)) {
+            art.placeRelative(0, 0)
+            text.placeRelative(if (below) 0 else lead, y)
+            controls.placeRelative(loose.maxWidth - controls.width, 0)
+        }
+    }
+}
+
 /**
  * One episode, identical in a feed and in Downloaded. Art (with a progress sliver once started),
  * title and description; age, length and the primary action on the right; options beside it.
+ * [sharedArt]: the art would only repeat the cover above the list. The text takes its place, and
+ * progress moves to the player's bean line beneath it.
  */
 @Composable internal fun EpisodeRow(episode: Episode, podcast: Podcast?, download: DownloadProgress?, player: PlayerSnapshot, actions: EpisodeActions,
-    selecting: Boolean = false, selected: Boolean = false, toggleSelection: (() -> Unit)? = null, selectRange: ((Boolean) -> Unit)? = null) {
+    selecting: Boolean = false, selected: Boolean = false, toggleSelection: (() -> Unit)? = null, selectRange: ((Boolean) -> Unit)? = null,
+    list: LazyListState, hasPlayer: Boolean, titleCutoffs: MutableMap<String, TitleCutoff>, rowKey: String = episode.id,
+    part: EpisodePart? = null, sharedArt: Boolean = false, includeShowInActions: Boolean = false) {
     var expanded by rememberSaveable(episode.id) { mutableStateOf(false) }
+    var reveal by remember(episode.id) { mutableStateOf<Expansion?>(null) }
     var menu by remember { mutableStateOf(false) }
     val current = player.id == episode.id
+    val showWaves = current && !(episode.played && player.error != null)
+    val actionTitle = if (includeShowInActions && podcast != null) "${episode.title}, ${podcast.title}" else episode.title
     val position = if (current) player.position else episode.position
     val total = (if (current) player.duration else null) ?: episode.duration
-    val started = !episode.played && position > 1000 && total != null && total > 0
-    Column(Modifier.fillMaxWidth().background(if (selected) Orange.copy(alpha = .09f) else Background).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
-        Row(verticalAlignment = Alignment.Top) {
-            if (selecting) Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                Checkbox(selected, { toggleSelection?.invoke() }, Modifier.semantics { contentDescription = (if (AppLanguage.swedish) "Välj ${episode.title}" else "Select ${episode.title}") }, colors = CheckboxDefaults.colors(checkedColor = Orange, checkmarkColor = Chrome, uncheckedColor = Muted))
-            } else Box(Modifier.size(56.dp).clip(PodMedium).then(podcast?.let { p ->
+    val started = !episode.played && total != null && total > 0 && (position > 1_000 || position > 0 && total < 60_000)
+    val streamable = episode.localFile == null && !current
+    var headingHeight by remember { mutableIntStateOf(0) }
+    fun collapse() {
+        reveal = null
+        list.anchorCollapsedRow(rowKey, headingHeight)
+        expanded = false
+    }
+    fun expand() {
+        val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == rowKey }
+        reveal = row?.takeUnless { list.isScrollInProgress }?.let { Expansion(it.offset) }
+        expanded = true
+    }
+    val background = when {
+        menu -> TimeBlue.copy(alpha = .16f)
+        selected -> Orange.copy(alpha = .09f)
+        else -> Background
+    }
+    // Messages under the heading line up with its text.
+    // Keep the cover shortcut in the expanded episode, even when the feed shares one image.
+    val omitArt = sharedArt && !expanded
+    val textStart = if (omitArt) 0.dp else 68.dp
+    Column(Modifier.fillMaxWidth().background(background).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+        EpisodeHeading(expanded, Modifier.onSizeChanged { headingHeight = it.height }, reveal) {
+            // One checkbox column, whether or not the row has art to put back.
+            if (selecting) Box(Modifier.size(width = if (sharedArt) 32.dp else 56.dp, height = 56.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                    Checkbox(selected, { toggleSelection?.invoke() }, Modifier.semantics { contentDescription = (if (AppLanguage.swedish) "Välj ${episode.title}" else "Select ${episode.title}") }, colors = CheckboxDefaults.colors(checkedColor = Orange, checkmarkColor = Chrome, uncheckedColor = Muted))
+                }
+            } else if (omitArt) Spacer(Modifier) else Box(Modifier.size(56.dp).clip(PodMedium).then(podcast?.let { p ->
                 Modifier.clickable(onClickLabel = (if (AppLanguage.swedish) "Öppna ${p.title}" else "Open ${p.title}"), role = androidx.compose.ui.semantics.Role.Button) { actions.openPodcast(p.id, episode.id) }
                     .semantics { contentDescription = (if (AppLanguage.swedish) "Öppna ${p.title}" else "Open ${p.title}") }
             } ?: Modifier)) {
                 Artwork(episode.artwork ?: podcast?.artwork, podcast?.title ?: episode.title, Modifier.fillMaxSize(), PodMedium)
-                if (started) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Chrome.copy(alpha = .85f))) {
-                    Box(Modifier.fillMaxWidth((position.toFloat() / total!!).coerceIn(0f, 1f)).fillMaxHeight().background(TimeBlue))
+                // The art shows through the rest of the sliver, so the tile keeps its shape.
+                if (started) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Chrome.copy(alpha = .6f))) {
+                    Box(Modifier.widthIn(min = 4.dp).fillMaxWidth((position.toFloat() / total!!).coerceIn(0f, 1f)).fillMaxHeight().background(TimeBlue))
                 }
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp).clickable(onClickLabel = if (selecting) uiText("Toggle selection", "Växla markering") else if (expanded) uiText("Hide episode details", "Dölj avsnittsinformation") else uiText("Show episode details", "Visa avsnittsinformation")) { if (selecting) toggleSelection?.invoke() else expanded = !expanded }.semantics { stateDescription = if (selecting) { if (selected) uiText("Selected", "Markerat") else uiText("Not selected", "Inte markerat") } else if (expanded) uiText("Expanded", "Utfälld") else uiText("Collapsed", "Hopfälld") }) {
-                Text(episode.title, color = if (episode.played) Muted else Ink, fontWeight = FontWeight.Medium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, lineHeight = 21.sp)
-                if (!expanded && episode.description.isNotBlank()) Text(episode.description, Modifier.padding(top = 3.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+            val hold = toggleSelection.takeUnless { selecting }
+            Column(Modifier.fillMaxWidth().combinedClickable(
+                onClickLabel = if (selecting) uiText("Toggle selection", "Växla markering") else if (expanded) uiText("Hide episode details", "Dölj avsnittsinformation") else uiText("Show episode details", "Visa avsnittsinformation"),
+                onLongClickLabel = hold?.let { uiText("Select episode", "Välj avsnitt") },
+                onLongClick = hold,
+                onClick = { if (selecting) toggleSelection?.invoke() else if (expanded) collapse() else expand() }
+            ).semantics { stateDescription = if (selecting) { if (selected) uiText("Selected", "Markerat") else uiText("Not selected", "Inte markerat") } else if (expanded) uiText("Expanded", "Utfälld") else uiText("Collapsed", "Hopfälld") }) {
+                EpisodeTitle(episode, if (episode.played) Muted else Ink, expanded, part, titleCutoffs)
+                if (!expanded && episode.description.isNotBlank()) Text(episode.description, Modifier.padding(top = 2.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+                if (omitArt && started) BeanProgress(position.toFloat() / total!!, Modifier.padding(top = 4.dp, end = 8.dp).fillMaxWidth().height(14.dp), cut = background.compositeOver(Background))
             }
             Column(horizontalAlignment = Alignment.End) {
-                Row(Modifier.padding(end = 10.dp, top = 1.dp).clearAndSetSemantics {
-                    contentDescription = listOfNotNull(if (current) uiText("Now playing", "Spelas nu") else if (episode.played) uiText("Played", "Spelat") else null, if (episode.published > 0) (if (AppLanguage.swedish) "Publicerat ${if (age(episode.published) == "I dag") "i dag" else "för ${age(episode.published)} sedan"}" else "Published ${age(episode.published).lowercase()}${if (age(episode.published) == "Today") "" else " ago"}") else null, total?.let { if (started) (if (AppLanguage.swedish) "${length(it - position)} kvar" else "${length(it - position)} left") else length(it) }).joinToString(", ")
+                Row(Modifier.padding(end = 12.dp, top = 2.dp).clearAndSetSemantics {
+                    contentDescription = listOfNotNull(if (showWaves) uiText("Now playing", "Spelas nu") else if (episode.played) uiText("Played", "Spelat") else null, if (episode.published > 0) (if (AppLanguage.swedish) "Publicerat ${if (age(episode.published) == "I dag") "i dag" else "för ${age(episode.published)} sedan"}" else "Published ${age(episode.published).lowercase()}${if (age(episode.published) == "Today") "" else " ago"}") else null, total?.let { if (started) (if (AppLanguage.swedish) "${length(it - position)} kvar" else "${length(it - position)} left") else length(it) }).joinToString(", ")
                 }, verticalAlignment = Alignment.CenterVertically) {
-                    if (current) SoundWaves(player.playing, Modifier.padding(end = 5.dp).size(13.dp))
+                    if (showWaves) SoundWaves(player.playing, Modifier.padding(end = 4.dp).size(15.dp))
                     else if (episode.played) Glyph(Mark.Check, Muted, Modifier.padding(end = 4.dp).size(13.dp))
                     // Once started, what is left matters more than how old it is.
                     if (episode.published > 0 && !started) Text(shortAge(episode.published), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
@@ -683,20 +891,21 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                 }
                 Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     when {
-                        current || episode.localFile != null -> PlayPause(current && player.playing, 46.dp, busy = current && player.buffering, label = "${if (current && player.playing) uiText("Pause", "Pausa") else uiText("Play", "Spela upp")} ${episode.title}") { actions.toggle(episode) }
+                        current || episode.localFile != null -> PlayPause(current && player.playing, 46.dp, busy = current && player.buffering, label = "${if (current && player.playing) uiText("Pause", "Pausa") else uiText("Play", "Spela upp")} $actionTitle") { actions.toggle(episode) }
                         download != null -> DownloadAction(download, (if (AppLanguage.swedish) "Avbryt hämtning av ${episode.title}" else "Cancel download ${episode.title}")) { actions.cancelDownload(episode) }
                         else -> DownloadAction(null, (if (AppLanguage.swedish) "Hämta ${episode.title}" else "Download ${episode.title}")) { actions.download(episode) }
                     }
                     Box {
-                        Tool(Mark.More, (if (AppLanguage.swedish) "Alternativ för ${episode.title}" else "Episode options ${episode.title}"), Modifier.size(width = 38.dp, height = 48.dp), tint = Muted, glyph = 20.dp) { menu = true }
+                        Tool(Mark.More, (if (AppLanguage.swedish) "Alternativ för $actionTitle" else "Episode options $actionTitle"), Modifier.size(width = 38.dp, height = 48.dp), tint = if (menu) TimeBlue else Muted, glyph = 20.dp) { menu = true }
                         DropdownMenu(menu, { menu = false }) {
                             if (toggleSelection != null) MenuItem(if (selected) uiText("Deselect episode", "Avmarkera avsnitt") else uiText("Select episode", "Välj avsnitt")) { menu = false; toggleSelection() }
                             if (selectRange != null) {
-                                MenuItem(uiText("Select all above", "Välj alla ovanför")) { menu = false; selectRange(true) }
-                                MenuItem(uiText("Select all below", "Välj alla nedanför")) { menu = false; selectRange(false) }
+                                MenuItem(uiText("Select this and above", "Välj detta och alla ovanför")) { menu = false; selectRange(true) }
+                                MenuItem(uiText("Select this and below", "Välj detta och alla nedanför")) { menu = false; selectRange(false) }
                                 HorizontalDivider(color = Hairline)
                             }
-                            if (episode.localFile == null && !current) MenuItem(uiText("Stream now", "Strömma nu")) { menu = false; actions.toggle(episode) }
+                            MenuItem(uiText("Open in Blund", "Öppna i Blund")) { menu = false; actions.openBlund(episode) }
+                            if (streamable) MenuItem(uiText("Stream now", "Strömma nu")) { menu = false; actions.toggle(episode) }
                             MenuItem(if (episode.played) uiText("Mark unplayed", "Markera som ospelat") else uiText("Mark played", "Markera som spelat")) { menu = false; actions.setPlayed(episode, !episode.played) }
                             if (episode.localFile != null) MenuItem(uiText("Delete download", "Ta bort hämtning"), danger = true) { menu = false; actions.deleteDownload(episode) }
                         }
@@ -704,12 +913,53 @@ internal data class PodcastPositionRequest(val podcast: String, val position: Po
                 }
             }
         }
-        if (expanded) Column(Modifier.fillMaxWidth().clickable(onClickLabel = uiText("Hide episode details", "Dölj avsnittsinformation")) { expanded = false }.padding(top = 10.dp, end = 10.dp)) {
-            if (episode.description.isNotBlank()) Text(episode.description, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
-            if (episode.published > 0) Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, AppLanguage.locale).format(Date(episode.published)), Modifier.padding(top = 8.dp), color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp)
+        if (expanded && streamable && !selecting) {
+            TextButton({ actions.toggle(episode) }, Modifier.onSizeChanged { reveal?.actionHeight = it.height },
+                contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(uiText("Stream now", "Strömma nu"), color = Orange)
+            }
         }
-        episode.downloadError?.let { error -> Row(Modifier.padding(start = 68.dp), verticalAlignment = Alignment.CenterVertically) { Text(storedErrorText(error), Modifier.weight(1f), color = Danger, fontSize = 13.sp); TextButton({ actions.download(episode) }) { Text(uiText("Retry", "Försök igen"), color = Orange) } } }
-        if (current && player.error != null) Row(Modifier.padding(start = 68.dp), verticalAlignment = Alignment.CenterVertically) { Text(player.error, Modifier.weight(1f), color = Danger, fontSize = 13.sp); TextButton({ actions.toggle(episode) }) { Text(uiText("Retry playback", "Försök spela upp igen"), color = Orange) } }
+        if (expanded) {
+            val density = LocalDensity.current
+            val gap = if (streamable && !selecting) 0.dp else 10.dp
+            val hasSummary = episode.description.isNotBlank()
+            val showDetails = Modifier.onGloballyPositioned {
+                val request = reveal ?: return@onGloballyPositioned
+                reveal = null
+                val info = list.layoutInfo
+                val row = info.visibleItemsInfo.firstOrNull { it.key == rowKey } ?: return@onGloballyPositioned
+                if (list.isScrollInProgress || row.offset != request.offset) return@onGloballyPositioned
+                with(density) {
+                    val top = row.offset - info.viewportStartOffset + 8.dp.roundToPx()
+                    val height = headingHeight + request.actionHeight +
+                        if (request.firstLine > 0) gap.roundToPx() + request.firstLine else 0
+                    // The player's cover extends 10dp above the scaffold's bottom inset.
+                    val viewport = info.viewportSize.height - if (hasPlayer) 10.dp.roundToPx() else 0
+                    val shift = expansionScroll(top, request.titleTop, height, viewport)
+                    if (shift != 0) list.requestScrollToItem(row.index, shift - row.offset)
+                }
+            }
+            Column(Modifier.fillMaxWidth().then(showDetails)
+                .clickable(onClickLabel = uiText("Hide episode details", "Dölj avsnittsinformation"), onClick = ::collapse)
+                .padding(top = gap, end = 10.dp)) {
+                if (hasSummary) Text(episode.description, color = Muted, fontSize = 15.sp, lineHeight = 22.sp,
+                    onTextLayout = { reveal?.firstLine = kotlin.math.ceil(it.getLineBottom(0)).toInt() })
+                if (episode.published > 0) Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, AppLanguage.locale).format(Date(episode.published)),
+                    Modifier.padding(top = 8.dp), color = TimeBlue, fontSize = 13.sp, lineHeight = 17.sp,
+                    onTextLayout = { if (!hasSummary) reveal?.firstLine = with(density) { 8.dp.roundToPx() } + kotlin.math.ceil(it.getLineBottom(0)).toInt() })
+            }
+        }
+        episode.downloadError?.let { error ->
+            LibraryError(
+                libraryFailure(error, uiText("Couldn’t download this episode", "Det gick inte att hämta avsnittet")),
+                indent = textStart,
+            ) { actions.download(episode) }
+        }
+        if (current && player.error != null) {
+            LibraryError(LibraryFailure(player.error), indent = textStart, retryLabel = uiText("Retry playback", "Försök spela upp igen")) {
+                actions.toggle(episode)
+            }
+        }
     }
 }
 

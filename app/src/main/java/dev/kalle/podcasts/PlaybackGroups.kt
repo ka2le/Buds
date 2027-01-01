@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +23,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
@@ -35,10 +38,13 @@ import kotlinx.coroutines.launch
 private data class PlaybackDrop(val target: String?, val placement: PlaybackPlacement)
 
 /** The spaces separate independent queues; a shared boundary shows podcasts that continue together. */
-@Composable fun PlaybackGroupsScreen(library: Library, repo: PodcastRepository, back: () -> Unit, close: () -> Unit) {
+@Composable fun PlaybackGroupsScreen(library: Library, repo: PodcastRepository, back: () -> Unit, close: () -> Unit, fromPodcast: String? = null) {
     val blocks = library.playbackLayout()
     val currentBlocks by rememberUpdatedState(blocks)
-    val scroll = rememberLazyListState()
+    // Each group has a gap and a block. Saved scroll takes precedence on return.
+    val initialBlock = remember { blocks.indexOfFirst { fromPodcast in it }.coerceAtLeast(0) }
+    val scroll = rememberLazyListState(initialFirstVisibleItemIndex = initialBlock * 2)
+    var reveal by rememberSaveable { mutableStateOf(fromPodcast) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rows = remember { mutableStateMapOf<String, Rect>() }
@@ -83,12 +89,17 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
             Tool(Mark.Settings, uiText("Close settings", "Stäng inställningar"), onClick = close)
         }
         if (joining != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text((if (AppLanguage.swedish) "Gruppera med ${library.podcast(joining.orEmpty())?.title}" else "Group with ${library.podcast(joining.orEmpty())?.title}"), Modifier.weight(1f).padding(vertical = 8.dp), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+            val name = library.podcast(joining.orEmpty())?.title.orEmpty()
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(name, color = Ink, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(uiText("Place directly after the podcast you tap", "Placeras direkt efter vald podd"), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            }
             TextButton({ joining = null }, shape = PodSmall) { Text(uiText("Cancel", "Avbryt"), color = Orange) }
         } else if (library.podcasts.size > 1) {
             TextButton({ showHelp = !showHelp }, Modifier.padding(start = 6.dp), shape = PodSmall) { Text(if (showHelp) uiText("Hide grouping help", "Dölj hjälp om grupper") else uiText("How to group", "Så grupperar du poddar"), color = Muted, fontSize = 14.sp) }
             if (showHelp) Text(uiText("Hold and drag onto a podcast to group. Drop near its top or bottom to set priority, or into a gap to separate. Autoplay next uses unplayed downloads from the current podcast first, then follows group order.", "Håll ned och dra till en podd för att gruppera. Släpp vid över- eller underkanten för att ändra ordningen eller i ett mellanrum för att dela på gruppen. Automatisk uppspelning tar först ospelade hämtade avsnitt från den aktuella podden och följer sedan gruppens ordning."),
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
         }
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { viewport = it.boundsInRoot() }) {
             LazyColumn(state = scroll, userScrollEnabled = dragging == null, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
@@ -129,7 +140,13 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                                     if (block.size > 1) add(CustomAccessibilityAction(uiText("Remove from group", "Ta bort från gruppen")) { move(id, block.firstOrNull { it != id }, PlaybackPlacement.OUTSIDE); true })
                                     if (library.podcasts.size > 1) add(CustomAccessibilityAction(uiText("Group with another podcast", "Gruppera med en annan podd")) { joining = id; true })
                                 }
-                                Box(Modifier.fillMaxWidth().onGloballyPositioned { rows[id] = it.boundsInRoot() }
+                                // The group itself can be taller than the viewport.
+                                val revealRow = if (id == reveal) {
+                                    val requester = remember { BringIntoViewRequester() }
+                                    LaunchedEffect(id) { requester.bringIntoView(); reveal = null }
+                                    Modifier.bringIntoViewRequester(requester)
+                                } else Modifier
+                                Box(Modifier.fillMaxWidth().then(revealRow).onGloballyPositioned { rows[id] = it.boundsInRoot() }
                                     .alpha(if (dragging == id) .25f else 1f)
                                     .then(if (rowDrop?.placement == PlaybackPlacement.JOIN) Modifier.border(2.dp, Orange, PodSmall) else Modifier)) {
                                     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).semantics(mergeDescendants = true) {
@@ -145,8 +162,6 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                                         Artwork(podcast.artwork, podcast.title, Modifier.size(48.dp), PodSmall)
                                         Text(podcast.title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                     }
-                                    if (rowDrop?.placement == PlaybackPlacement.BEFORE) HorizontalDivider(Modifier.align(Alignment.TopCenter), color = Orange, thickness = 2.dp)
-                                    if (rowDrop?.placement == PlaybackPlacement.AFTER) HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = Orange, thickness = 2.dp)
                                     if (actions.isNotEmpty()) DropdownMenu(menu, { menu = false }) { actions.forEach { action -> MenuItem(action.label) { menu = false; action.action() } } }
                                 }
                                 if (index < block.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp, end = 12.dp), color = Hairline)
@@ -162,10 +177,25 @@ private data class PlaybackDrop(val target: String?, val placement: PlaybackPlac
                 }
             }
             val podcast = library.podcast(dragging.orEmpty())
-            if (podcast != null) Row(Modifier.offset { IntOffset(12.dp.roundToPx(), (position.y - viewport.top - with(density) { 34.dp.toPx() }).toInt()) }
+            val target = drop?.target?.let { rows[it] }
+            var previewHeight by remember { mutableIntStateOf(0) }
+            if (podcast != null) Row(Modifier.onSizeChanged { previewHeight = it.height }.offset {
+                val above = (target?.top ?: position.y) - viewport.top - previewHeight - 8.dp.toPx()
+                val below = (target?.bottom ?: position.y) - viewport.top + 8.dp.toPx()
+                IntOffset(12.dp.roundToPx(), (if (above >= 0) above else below).toInt().coerceIn(0, (viewport.height.toInt() - previewHeight).coerceAtLeast(0)))
+            }
                 .fillMaxWidth().padding(end = 24.dp).clearAndSetSemantics {}.graphicsLayer { scaleX = 1.02f; scaleY = 1.02f }.shadow(14.dp, PodMedium).background(Raised, PodMedium).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(podcast.artwork, podcast.title, Modifier.size(44.dp), PodSmall)
                 Text(podcast.title, Modifier.padding(start = 12.dp), fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            // JOIN inserts immediately after the target, just like tapping a destination.
+            if (target != null && drop?.placement != PlaybackPlacement.OUTSIDE) Canvas(Modifier.matchParentSize()) {
+                val y = (if (drop?.placement == PlaybackPlacement.BEFORE) target.top else target.bottom) - viewport.top
+                val start = Offset(target.left - viewport.left, y)
+                val end = Offset(target.right - viewport.left, y)
+                drawLine(Orange, start, end, 3.dp.toPx())
+                drawCircle(Orange, 4.dp.toPx(), start)
+                drawCircle(Orange, 4.dp.toPx(), end)
             }
         }
     }

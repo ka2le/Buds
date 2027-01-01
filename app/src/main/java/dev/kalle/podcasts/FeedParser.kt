@@ -13,7 +13,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
+private class FeedWebpage : IllegalArgumentException(uiText(WEBPAGE_EN, WEBPAGE_SV))
+internal const val WEBPAGE_EN = "This is a webpage. Paste the podcast’s RSS or Atom link."
+internal const val WEBPAGE_SV = "Det här är en webbsida. Klistra in poddens RSS- eller Atom-länk."
+
 object FeedParser {
+    // Detect ordinary HTML before XML parsing (web pages often aren't well-formed XML).
+    private val pageStart = Regex("""(?i)^<(?:!DOCTYPE\s+html|html)(?:\s|/?>)""")
     private fun Element.children(name: String): List<Element> = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }.filter { (it.localName ?: it.tagName.substringAfter(':')).equals(name, true) }
     private fun Element.first(vararg names: String): Element? = names.firstNotNullOfOrNull { children(it).firstOrNull() }
     private fun Element.text(vararg names: String) = first(*names)?.textContent?.trim().orEmpty()
@@ -29,11 +35,14 @@ object FeedParser {
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
         }
-        require(!bytes.toString(Charsets.UTF_8).replace("\u0000", "").contains("<!DOCTYPE", true)) { uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.") }
+        val source = bytes.toString(Charsets.UTF_8).replace("\u0000", "")
+        if (pageStart.containsMatchIn(source.trimStart { it.isWhitespace() || it == '\uFEFF' })) throw FeedWebpage()
+        require(!source.contains("<!DOCTYPE", true)) { uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.") }
         val builder = factory.newDocumentBuilder().apply { setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) } }
         val document = builder.parse(ByteArrayInputStream(bytes))
         require(document.doctype == null) { uiText("Feeds with a document type are not supported.", "Flöden med dokumenttypsdeklaration stöds inte.") }
         val root = document.documentElement
+        if ((root.localName ?: root.tagName).equals("html", true)) throw FeedWebpage()
         val atom = (root.localName ?: root.tagName).equals("feed", true)
         val channel = if (atom) root else root.first("channel")
         require(channel != null && (atom || root.tagName.equals("rss", true))) { uiText("This URL is not an RSS or Atom feed.", "Adressen leder inte till ett RSS- eller Atomflöde.") }
@@ -108,7 +117,13 @@ object FeedNetwork {
                 while (true) { val count = stream.read(buffer); if (count < 0) break; require(output.size() + count <= MAX_FEED_BYTES) { uiText("This feed is larger than 8 MB.", "Flödet är större än 8 MB.") }; output.write(buffer, 0, count) }
                 output.toByteArray()
             }
-            return try { FeedParser.parse(bytes, connection.url.toString()) } catch (e: Exception) { throw IllegalArgumentException((if (AppLanguage.swedish) "Det gick inte att läsa RSS- eller Atomflödet. ${e.message?.take(120).orEmpty()}" else "Could not read this RSS or Atom feed. ${e.message?.take(120).orEmpty()}"), e) }
+            return try {
+                FeedParser.parse(bytes, connection.url.toString())
+            } catch (e: FeedWebpage) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalArgumentException((if (AppLanguage.swedish) "Det gick inte att läsa RSS- eller Atomflödet. ${e.message?.take(120).orEmpty()}" else "Could not read this RSS or Atom feed. ${e.message?.take(120).orEmpty()}"), e)
+            }
         } finally { connection.disconnect() }
     }
 }

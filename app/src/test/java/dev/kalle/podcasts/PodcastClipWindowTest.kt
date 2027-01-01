@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PodcastClipWindowTest {
+    @Test fun queuedAudioIsNotAnActiveExportAndTimestampOnlyHasNoAudioStatus() {
+        assertEquals("Waiting for Sir Knote", clipStatus("queued", true))
+        assertEquals("Audio clip queued", clipStatus("queued", false))
+        assertEquals("Creating audio clip…", clipStatus("exporting", false))
+        assertEquals("Sending audio clip…", clipStatus("uploading", false))
+        assertEquals("", clipStatus("none", true))
+        assertEquals("", clipStatus("editing", false))
+        assertTrue(clipStatus("error", false).isClipFailure())
+    }
+
     @Test fun noteWindowCapturesTenSecondsBeforeAndSixtyAfter() {
         assertEquals(ClipWindow(82_345,152_345),podcastClipWindow(92_345,180_000))
     }

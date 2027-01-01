@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
     // Marking everything played deletes every download when delete-finished applies: worth a question.
     val removedByMarkAll = if (effective.deleteFinished) downloads else 0
     val scroll = rememberLazyListState()
+    val lockOutput by repo.lockAudioOutput.collectAsState()
     val headphoneResume by repo.headphoneResumeEnabled.collectAsState()
     val headphoneError by repo.headphoneResumeError.collectAsState()
     var headphoneHelp by rememberSaveable { mutableStateOf(false) }
@@ -82,6 +83,20 @@ import kotlinx.coroutines.launch
             }
             if (podcast == null) item("next") {
                 SettingSwitch(uiText("Autoplay next", "Spela nästa automatiskt"), defaults.playNext, null, {}) { value -> prefs { it.copy(playNext = value) } }
+            }
+            item("groups") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = openGroups)
+                    .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(uiText("Playback groups", "Uppspelningsgrupper"), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        if (podcast != null) Text(uiText("All podcasts", "Alla poddar"), color = Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Orange)
+                }
+            }
+            if (podcast == null) item("lock-output") {
+                SettingSwitch(uiText("Lock audio output during playback", "Lås ljudutgång under uppspelning"),
+                    lockOutput, null, {}, change = repo::setLockAudioOutput)
             }
             if (podcast == null) item("headphones") {
                 SettingSwitch(uiText("Headphone Play", "Spela via hörlurar"), headphoneResume, null, {}, accessory = {
@@ -119,17 +134,6 @@ import kotlinx.coroutines.launch
             item("delete") {
                 SettingSwitch(uiText("Delete after playback", "Ta bort efter uppspelning"), effective.deleteFinished, if (custom.deleteFinished != null) onOff(defaults.deleteFinished) else null, { overrides { it.copy(deleteFinished = null) } }) { value ->
                     if (podcast == null) prefs { it.copy(deleteFinished = value) } else overrides { it.copy(deleteFinished = value) }
-                }
-            }
-            item("groups") {
-                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = openGroups)
-                    .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(22.dp), tint = Orange)
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                        Text(uiText("Playback groups", "Uppspelningsgrupper"), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        if (podcast != null) Text(uiText("All podcasts", "Alla poddar"), color = Muted, fontSize = 13.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Orange)
                 }
             }
             if (podcast == null) item("app-language") { LanguageChoice() }

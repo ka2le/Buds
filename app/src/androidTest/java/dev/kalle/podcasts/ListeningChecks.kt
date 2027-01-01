@@ -64,17 +64,31 @@ class ListeningChecks : Instrumentation() {
                         }
                         if (done) break
                     }
-                    if (targetContext.repository.listeningNotice.value?.contains("Voice unavailable") == true) {
-                        startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        SystemClock.sleep(1000)
-                    }
+                    val missingVoice = targetContext.repository.listeningNotice.value?.contains("Voice unavailable") == true
                     check(if (heardWarning) "synthesized warning played through media session" else "missing voice uses visible warning recovery",
-                        heardWarning || targetContext.repository.listeningNotice.value?.contains("Voice unavailable") == true)
+                        heardWarning || missingVoice)
                     main {
                         check("podcast remains paused for warning", !controller.playWhenReady && controller.currentMediaItem?.mediaId == "headphone-current")
                         check("position retained during warning", controller.currentPosition in 59_500..60_500)
                         check("warning remains visible", targetContext.repository.listeningNotice.value?.contains("Press Play again") == true)
-                        controller.play()
+                    }
+                    if (missingVoice) {
+                        startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        SystemClock.sleep(1000)
+                        main { controller.play() }
+                    } else {
+                        fun headsetPlay() = uiAutomation.executeShellCommand("cmd media_session dispatch play").use {
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
+                        }
+                        headsetPlay()
+                        SystemClock.sleep(500)
+                        main {
+                            check("immediate headset Play leaves confirmation pending", !controller.playWhenReady &&
+                                targetContext.repository.playback?.warning?.blocksPress == true)
+                        }
+                        SystemClock.sleep(2_600)
+                        main { check("early press was discarded", !controller.playWhenReady) }
+                        headsetPlay()
                     }
                     SystemClock.sleep(3000)
                     main {

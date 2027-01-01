@@ -1,6 +1,12 @@
 <p align="center">
 
-## Android release — 8 December 2026
+## Android 1.0.4
+
+Revisit listening history, reconnect a specific playback output and start a sleep timer from Blund. Improvements also cover feed errors, duplicate titles and podcast notes.
+
+[Download the latest release](https://github.com/ka2le/Buds/releases/latest)
+
+### Earlier release — 8 December 2026
 
 Podcast notes linked to Sir Knote, local audio clip export, bounded artwork caching, podcast metadata and redirect recovery, alongside current audio output and listening controls. See [verified 1.0.2 source and APK notes](RELEASE-2026-12-08.md).
   <img src="docs/icon.png" width="112" alt="Buds — two beans talking">

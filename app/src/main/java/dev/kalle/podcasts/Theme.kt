@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,8 +29,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -43,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -100,10 +104,34 @@ private val BeanPath: Path = PathParser().parsePathString(
     "M-98,6 C-100,-42 -56,-66 0,-64 C58,-62 100,-40 98,4 C96,44 66,64 36,60 C18,58 10,44 0,44 C-10,44 -18,58 -36,60 C-66,64 -96,46 -98,6 Z"
 ).toPath()
 
-/** Draws one bean [width] wide, centred at [center], turned [degrees]. */
-fun DrawScope.bean(center: Offset, width: Float, degrees: Float, color: Color) {
+/** Draws one bean [width] wide, centred at [center], turned [degrees]. [slim] below 1 thins it without shortening it. */
+fun DrawScope.bean(center: Offset, width: Float, degrees: Float, color: Color, slim: Float = 1f) {
     val s = width / 196f
-    withTransform({ translate(center.x, center.y); rotate(degrees, Offset.Zero); scale(s, s, Offset.Zero) }) { drawPath(BeanPath, color) }
+    withTransform({ translate(center.x, center.y); rotate(degrees, Offset.Zero); scale(s, s * slim, Offset.Zero) }) { drawPath(BeanPath, color) }
+}
+
+/**
+ * Where you are in an episode: the icon's left bean on the time line, its dent toward what is still to come.
+ * [cut] is the surface behind it, so the line stops cleanly short of the bean.
+ */
+fun DrawScope.playhead(center: Offset, height: Float, rtl: Boolean, cut: Color) {
+    val turn = if (rtl) 80f else -80f
+    bean(center, height * 1.35f, turn, cut)
+    bean(center, height, turn, TimeBlue)
+}
+
+/** Listening progress outside the full player: the same line and bean, without a handle to drag. */
+@Composable fun BeanProgress(fraction: Float, modifier: Modifier = Modifier, bean: Dp = 12.dp, cut: Color = Background) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Canvas(modifier) {
+        val y = size.height / 2f
+        val start = if (rtl) size.width else 0f
+        val end = size.width - start
+        val at = start + (end - start) * fraction.coerceIn(0f, 1f)
+        drawLine(Hairline, Offset(start, y), Offset(end, y), 2.dp.toPx(), StrokeCap.Round)
+        drawLine(TimeBlue, Offset(start, y), Offset(at, y), 2.5.dp.toPx(), StrokeCap.Round)
+        playhead(Offset(at, y), bean.toPx(), rtl, cut)
+    }
 }
 
 /** The icon itself, two beans talking, for the empty library. */
@@ -186,20 +214,20 @@ private fun DrawScope.drawGlyph(mark: Mark, color: Color) {
     }
 }
 
-/** The icon's sound waves: marks what is playing. They breathe while audio runs. */
+/** One of the icon's beans, talking: marks the current episode. Its waves breathe while audio runs and rest dim when paused. */
 @Composable fun SoundWaves(playing: Boolean, modifier: Modifier = Modifier, color: Color = Orange) {
     val transition = rememberInfiniteTransition(label = "waves")
     val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "phase")
     Canvas(modifier.size(16.dp)) {
         val u = size.minDimension / 16f
         for (i in 0..1) {
-            val r = (5f + i * 5f) * u
+            val r = (3.8f + i * 3.8f) * u
             // Each arc brightens in turn, outward, like the voice travelling.
             val wave = ((phase - i * .35f) % 1f + 1f) % 1f
-            val alpha = if (playing) .35f + .65f * (1f - kotlin.math.abs(2f * wave - 1f)) else 1f
-            drawArc(color.copy(alpha = alpha), -42f, 84f, false, Offset(2f * u - r, 8f * u - r), Size(2 * r, 2 * r), style = Stroke(1.9f * u, cap = StrokeCap.Round))
+            val alpha = if (playing) .35f + .65f * (1f - kotlin.math.abs(2f * wave - 1f)) else .45f
+            drawArc(color.copy(alpha = alpha), -40f, 80f, false, Offset(6f * u - r, 8f * u - r), Size(2 * r, 2 * r), style = Stroke(1.8f * u, cap = StrokeCap.Round))
         }
-        drawCircle(color, 1.6f * u, Offset(2.4f * u, 8f * u))
+        bean(Offset(3.6f * u, 8f * u), 9.6f * u, -80f, color)
     }
 }
 
@@ -235,7 +263,10 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
     return phase
 }
 
-/** Play/Pause: an orange pod outline with a solid symbol. Sized by [size]; the touch target follows. */
+/**
+ * Play/Pause: an orange pod outline with a solid symbol. Sized by [size]; the touch target follows.
+ * Pause's two bars are the app's two beans, upright and facing each other: while audio runs, they talk.
+ */
 @Composable fun PlayPause(playing: Boolean, size: Dp, modifier: Modifier = Modifier, busy: Boolean = false, label: String = if (playing) uiText("Pause", "Pausa") else uiText("Play", "Spela upp"), onClick: () -> Unit) {
     val phase = rememberPhase(busy)
     Box(modifier.size(size).clip(pod(size * .38f, size * .11f)).clickable(onClickLabel = label, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
@@ -248,9 +279,9 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
                 podFrame(frame, Orange, max(2.dp.toPx(), s * .036f), if (busy) Orange.copy(alpha = .3f) else null, null, busy, phase)
             }
             if (playing) {
-                val w = s * .1f; val h = s * .36f; val r = CornerRadius(w * .3f)
-                drawRoundRect(Orange, Offset(s * .5f - w * 1.45f, s * .5f - h / 2), Size(w, h), r)
-                drawRoundRect(Orange, Offset(s * .5f + w * .45f, s * .5f - h / 2), Size(w, h), r)
+                // Slimmed and exactly upright, so they still read as Pause at row size.
+                bean(Offset(s * .37f, s * .5f), s * .39f, -90f, Orange, slim = .68f)
+                bean(Offset(s * .63f, s * .5f), s * .39f, 90f, Orange, slim = .68f)
             } else {
                 val tri = Path().apply { moveTo(s * .4f, s * .31f); lineTo(s * .71f, s * .5f); lineTo(s * .4f, s * .69f); close() }
                 drawPath(tri, Orange); drawPath(tri, Orange, style = Stroke(s * .045f, join = StrokeJoin.Round))
@@ -297,11 +328,15 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
 // ---- Tools ---------------------------------------------------------------------------------------
 
 /** Icon button with on-demand help: a long press names the action without performing it. */
-@Composable fun Tool(mark: Mark, label: String, modifier: Modifier = Modifier, tint: Color = Ink, glyph: Dp = 24.dp, onClick: () -> Unit) {
+@Composable fun Tool(mark: Mark, label: String, modifier: Modifier = Modifier, tint: Color = Ink, glyph: Dp = 24.dp, caption: String? = null, onClick: () -> Unit) {
     @Suppress("DEPRECATION")
     TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip(containerColor = Raised, contentColor = Ink, shape = PodSmall) { Text(label, fontSize = 14.sp) } }, state = rememberTooltipState()) {
         Box(modifier.size(48.dp).clip(PodSmall).clickable(onClickLabel = label, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-            Glyph(mark, tint, Modifier.size(glyph))
+            if (caption == null) Glyph(mark, tint, Modifier.size(glyph))
+            else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Glyph(mark, tint, Modifier.size(20.dp))
+                Text(caption, color = tint, style = Figures, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1)
+            }
         }
     }
 }
@@ -315,5 +350,34 @@ private fun DrawScope.podFrame(area: Size, color: Color, width: Float, track: Co
     }
 }
 
-/** A tab that looks bitten out of a cover's square corner (the page shows through). */
-fun tabShape(corner: Dp, topEnd: Boolean) = if (topEnd) RoundedCornerShape(bottomStart = corner) else RoundedCornerShape(topEnd = corner)
+/** How far a notch's curve runs along the cover's edges, outside the notch itself. */
+val NotchEar = 6.dp
+
+/**
+ * A notch cut from a cover's square corner (the page shows through). It eases into both edges of the
+ * cover, so the cover reads as one cut shape rather than art with a label on top.
+ */
+private class NotchShape(private val topEnd: Boolean) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val ear = with(density) { NotchEar.toPx() }
+        val corner = with(density) { 9.dp.toPx() }
+        val w = size.width
+        val h = size.height
+        // Drawn for the top right corner. The bottom left is the same cut turned half around; RTL mirrors both.
+        val right = (layoutDirection == LayoutDirection.Ltr) == topEnd
+        fun x(value: Float) = if (right) value else w - value
+        fun y(value: Float) = if (topEnd) value else h - value
+        return Outline.Generic(Path().apply {
+            moveTo(x(0f), y(0f))
+            quadraticTo(x(ear), y(0f), x(ear), y(ear))
+            lineTo(x(ear), y(h - ear - corner))
+            quadraticTo(x(ear), y(h - ear), x(ear + corner), y(h - ear))
+            lineTo(x(w - ear), y(h - ear))
+            quadraticTo(x(w), y(h - ear), x(w), y(h))
+            lineTo(x(w), y(0f))
+            close()
+        })
+    }
+}
+val CountNotch: Shape = NotchShape(topEnd = true)
+val StatusNotch: Shape = NotchShape(topEnd = false)

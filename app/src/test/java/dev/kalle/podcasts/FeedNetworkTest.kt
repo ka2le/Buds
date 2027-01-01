@@ -57,6 +57,23 @@ class FeedNetworkTest {
         }
     }
 
+    @Test fun onlyWebpagesGetThePasteFeedLinkHint() {
+        server({ path, _ -> Reply(body = when (path) {
+            "/page" -> " \n<!DOCTYPE html><html><body>Unclosed"
+            "/plain" -> "<HTML lang='sv'><body/></HTML>"
+            "/other" -> "<unrelated/>"
+            "/doctype" -> "<!DOCTYPE rss><rss/>"
+            else -> "<rss><channel><title>Real feed</title><description><![CDATA[<html>Notes</html>]]></description></channel></rss>"
+        }) }) { base ->
+            fun failure(path: String) = assertThrows(IllegalArgumentException::class.java) { FeedNetwork.fetch(base + path) }.message!!
+            assertEquals(WEBPAGE_EN, failure("/page"))
+            assertEquals(WEBPAGE_EN, failure("/plain"))
+            assertTrue(failure("/other").contains("not an RSS or Atom feed"))
+            assertTrue(failure("/doctype").contains("document type"))
+            assertEquals("Real feed", FeedNetwork.fetch("$base/feed").title)
+        }
+    }
+
     @Test fun stopsAnActualRedirectLoop() {
         val requests = AtomicInteger()
         server({ path, _ ->
