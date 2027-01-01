@@ -39,7 +39,13 @@ Local preview served under `/web/`, exercising a non-root asset path.
 - A temporary single-feed subscription was created in this browser's deployed-origin library solely for QA. Its removal confirmation was invoked, but final cleanup could not be re-observed after shared-browser native file-dialog interference. No samples exist in the shipped source; a fresh browser starts empty.
 - Final runtime syntax checks and model checks passed. Only `web/` and the new web workflow were published; no dirty Android files, personal data or backup exports were included.
 
-## Limits
+## Browser follow-up · 1 January 2027
+
+In an isolated headless Chrome session, a synthetic RSS feed and silent WAV files exercised subscription, sorting, multipart title expansion, selection, streaming and paused seeking. Checks covered the mini player’s podcast shortcut, timer extension and cancellation of the menu with Escape, timer expiry at the episode boundary, reload before explicit finishing, and recovery from failed streams, downloads and feed refreshes. The full player selected another saved episode of the same podcast while paused and returned to the feed after the final deletion. Portrait, landscape and Swedish controls at 320 CSS pixels were checked. All 13 model tests and seven feed contracts passed.
+
+Speaker selection, disconnect and return to the default output used simulated browser media devices. Physical routing, Bluetooth, mobile background behavior and other browsers remain unverified. Only the test environment contained synthetic subscriptions and audio.
+
+## Limits of earlier checks
 
 Browser and host restrictions are real: feed CORS, HTTPS mixed content, audio codecs, storage quota/eviction and mobile background suspension. Android output routing, headset standby, One Breath, background jobs and automatic download/cleanup are intentionally omitted. No Android emulator or APK build was run for website work. No claim is made for all podcast hosts, Safari/iOS, physical-device headset control or long-term background behavior.
 

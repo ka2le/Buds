@@ -26,13 +26,21 @@ General settings include **App language** (English or Svenska), **Autoplay next*
 
 **Download new episodes** applies on subsequent refreshes while the page is running. It starts off and never fetches the archive on subscription. **Delete after playback** starts on in fresh libraries. Older browser libraries and backups without this setting keep their files by default. Marking one episode played allows Undo before cleanup. Bulk changes that remove audio show the number of downloads first.
 
-Scrubbing by at least a minute lets you return to your original position. The sleep timer pauses at expiry without marking played, removing a download or advancing the queue.
+Scrubbing by at least a minute lets you return to your original position. The mini player shows elapsed and remaining time. Its cover opens the podcast, and its title opens the full player. Choose the moon beside playback speed for a listening limit or **End of episode**. The mini player shows a running timer in place of remaining time.
+
+When the timer stops at the end, the download and queue stay intact. **Play** starts over. **Finish episode** marks it played and applies cleanup. When another episode is ready, **Finish and continue** also starts it. That choice survives a reload. The timer itself lasts only for this session.
+
+In the full player, **Finish and delete download** marks the episode played and selects the next unplayed download in this show. Playback continues only when already playing with **Autoplay next** on. **Delete download** in an episode row keeps listening history and progress.
+
+Where the browser supports choosing a speaker, open **Audio output** in general settings or the player menu. Buds uses the browser picker or outputs the browser has already authorized. If the browser reports the selected output disappearing, playback pauses. Choose a different output or reconnect it before pressing Play. The output selection lasts for this tab session.
+
+A failed replay keeps the previous played check and listening date. Retry is available in the row even under **Hide played**. Automatic refresh waits 30 minutes from the last attempt, including a failure. Manual retry is always available.
 
 ## Practical limits
 
 GitHub Pages is HTTPS. HTTP-only hosts and hosts without browser CORS cannot be fetched directly. No CORS proxy, `no-cors` workaround, custom server or security changes are used. A failed refresh retains saved episodes; retry or import feed XML locally. Private feed URLs can contain access tokens: they stay in browser storage and exported backups, and are sent directly to the host you choose. Do not share those backups publicly.
 
-This browser version does not implement Android background jobs, native audio output routing, event-driven headphone standby or One Breath inter-app gating. It cannot guarantee background playback when a mobile browser suspends the page. Local data does not automatically sync with Android or another device. Feed and enclosure availability remains controlled by publishers.
+This browser version does not implement Android background jobs, Android system audio routing or hardware-level output locking, event-driven headphone standby or One Breath inter-app gating. It cannot guarantee background playback when a mobile browser suspends the page. Local data does not automatically sync with Android or another device. Feed and enclosure availability remains controlled by publishers.
 
 QA-only live integrations are in `qa/live.html`; they are not shipped in the Pages artifact or added to anyone's library automatically. See `QA.md` for checks and limits.
 
